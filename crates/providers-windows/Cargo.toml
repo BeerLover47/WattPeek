@@ -1,0 +1,22 @@
+[package]
+name = "battmon-providers-windows"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+battmon-core = { path = "../core" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tokio = { version = "1.43", features = ["rt"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Enumeration",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+] }

@@ -1,0 +1,15 @@
+[package]
+name = "battmon-providers-hid"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+battmon-core = { path = "../core" }
+tokio = { version = "1.43", features = ["rt"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["linux-native-basic-udev"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }

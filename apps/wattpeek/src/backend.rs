@@ -1,0 +1,372 @@
+use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto};
+use battmon_core::{
+    AppConfig, BatteryProvider, DeviceAggregator, DeviceBattery, MockProvider, NotificationEvent,
+};
+use battmon_providers_hid::HidBatteryProvider;
+use battmon_providers_linux::{BluezProvider, SysfsPowerProvider, UPowerProvider};
+use battmon_providers_windows::{WindowsBleGattProvider, WindowsPnpProvider};
+use notify_rust::{Notification, Urgency};
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex, RwLock};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, Notify};
+use tracing::{debug, info, warn};
+
+pub struct DaemonBackend {
+    config_path: PathBuf,
+    config: RwLock<AppConfig>,
+    aggregator: Mutex<DeviceAggregator>,
+    devices: RwLock<Vec<DeviceBattery>>,
+    hud_child: Mutex<Option<Child>>,
+    ipc_port: Mutex<u16>,
+    wake_poll: Notify,
+    tray_wake: Notify,
+    server_tx: broadcast::Sender<ServerMsg>,
+    mock: MockProvider,
+    hid: HidBatteryProvider,
+    upower: UPowerProvider,
+    sysfs: SysfsPowerProvider,
+    bluez: BluezProvider,
+    win_pnp: WindowsPnpProvider,
+    win_ble: WindowsBleGattProvider,
+}
+
+impl DaemonBackend {
+    pub fn new() -> Arc<Self> {
+        let base_cfg = dirs::config_dir().unwrap_or_else(std::env::temp_dir);
+        let config_path = base_cfg.join("wattpeek").join("config.json");
+        let bazelevs_path = base_cfg.join("bazelevs").join("config.json");
+        if bazelevs_path.exists() {
+            if let Some(parent) = config_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(&bazelevs_path, &config_path);
+            let _ = std::fs::remove_file(&bazelevs_path);
+        }
+        let config = AppConfig::load_or_default(&config_path);
+        let (server_tx, _) = broadcast::channel(32);
+
+        Arc::new(Self {
+            config_path,
+            config: RwLock::new(config),
+            aggregator: Mutex::new(DeviceAggregator::new()),
+            devices: RwLock::new(Vec::new()),
+            hud_child: Mutex::new(None),
+            ipc_port: Mutex::new(0),
+            wake_poll: Notify::new(),
+            tray_wake: Notify::new(),
+            server_tx,
+            mock: MockProvider::new(),
+            hid: HidBatteryProvider::new(),
+            upower: UPowerProvider::new(),
+            sysfs: SysfsPowerProvider::new(),
+            bluez: BluezProvider::new(),
+            win_pnp: WindowsPnpProvider::new(),
+            win_ble: WindowsBleGattProvider::new(),
+        })
+    }
+
+    pub fn snapshot(&self) -> SnapshotDto {
+        SnapshotDto {
+            devices: self.devices.read().map(|g| g.clone()).unwrap_or_default(),
+            config: self.config_snapshot(),
+            autostart_enabled: crate::autostart::is_enabled(),
+        }
+    }
+
+    pub fn config_snapshot(&self) -> AppConfig {
+        self.config.read().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn set_config(&self, cfg: AppConfig) {
+        let clean = cfg.sanitized();
+        if let Ok(mut guard) = self.config.write() {
+            *guard = clean.clone();
+        }
+        if let Err(err) = clean.save_to_file(&self.config_path) {
+            warn!("Failed to persist config: {err}");
+        }
+        self.trigger_refresh();
+    }
+
+    pub fn update_config(&self, f: impl FnOnce(&mut AppConfig)) {
+        let mut cfg = self.config_snapshot();
+        f(&mut cfg);
+        self.set_config(cfg);
+    }
+
+    pub fn trigger_refresh(&self) {
+        self.wake_poll.notify_one();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub async fn wait_tray_wake(&self) {
+        self.tray_wake.notified().await;
+    }
+
+    pub fn is_hud_open(&self) -> bool {
+        let Ok(mut guard) = self.hud_child.lock() else {
+            return false;
+        };
+        if let Some(child) = guard.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return true,
+                _ => *guard = None,
+            }
+        }
+        false
+    }
+
+    pub fn show_hud(&self) {
+        if self.is_hud_open() {
+            let _ = self.server_tx.send(ServerMsg::FocusHud);
+            return;
+        }
+        let port = *self.ipc_port.lock().unwrap();
+        if port == 0 {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        match Command::new(exe).arg("--hud").arg(port.to_string()).spawn() {
+            Ok(child) => {
+                *self.hud_child.lock().unwrap() = Some(child);
+                self.tray_wake.notify_one();
+            }
+            Err(err) => {
+                warn!("Failed to launch HUD window: {err}");
+            }
+        }
+    }
+
+    pub fn hide_hud(&self) {
+        let _ = self.server_tx.send(ServerMsg::CloseHud);
+        if let Ok(mut guard) = self.hud_child.lock() {
+            if let Some(mut child) = guard.take() {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    if let Ok(None) = child.try_wait() {
+                        let _ = child.kill();
+                    }
+                    let _ = child.wait();
+                });
+            }
+        }
+        self.tray_wake.notify_one();
+    }
+
+    pub fn toggle_hud(&self) {
+        if self.is_hud_open() {
+            self.hide_hud();
+        } else {
+            self.show_hud();
+        }
+    }
+
+    pub fn quit_all(&self) {
+        self.hide_hud();
+        let _ = std::fs::remove_file(daemon_port_file());
+        std::process::exit(0);
+    }
+
+    async fn collect_provider(provider: &dyn BatteryProvider) -> Vec<DeviceBattery> {
+        match provider.poll_devices().await {
+            Ok(devs) => devs,
+            Err(err) => {
+                debug!("Provider {} skipped: {err}", provider.name());
+                Vec::new()
+            }
+        }
+    }
+
+    pub async fn refresh_once(&self) -> SnapshotDto {
+        let cfg = self.config_snapshot();
+
+        let raw = if cfg.demo_mode {
+            Self::collect_provider(&self.mock).await
+        } else {
+            let (hid_devs, upower_devs, sysfs_devs, bluez_devs, pnp_devs, ble_devs) = tokio::join!(
+                Self::collect_provider(&self.hid),
+                Self::collect_provider(&self.upower),
+                Self::collect_provider(&self.sysfs),
+                Self::collect_provider(&self.bluez),
+                Self::collect_provider(&self.win_pnp),
+                Self::collect_provider(&self.win_ble),
+            );
+            let mut combined = Vec::new();
+            combined.extend(hid_devs);
+            combined.extend(upower_devs);
+            combined.extend(sysfs_devs);
+            combined.extend(bluez_devs);
+            combined.extend(pnp_devs);
+            combined.extend(ble_devs);
+            combined
+        };
+
+        let (devices, alerts): (Vec<DeviceBattery>, Vec<NotificationEvent>) = {
+            let mut agg = self.aggregator.lock().unwrap();
+            agg.ingest(raw, &cfg)
+        };
+
+        if let Ok(mut guard) = self.devices.write() {
+            *guard = devices.clone();
+        }
+
+        for alert in alerts {
+            Self::dispatch_notification(&alert);
+        }
+
+        let dto = SnapshotDto {
+            devices,
+            config: cfg,
+            autostart_enabled: crate::autostart::is_enabled(),
+        };
+        let _ = self.server_tx.send(ServerMsg::Snapshot(dto.clone()));
+        self.tray_wake.notify_one();
+        dto
+    }
+
+    fn dispatch_notification(event: &NotificationEvent) {
+        let summary = if event.is_critical {
+            format!("Критический заряд: {}", event.device_name)
+        } else {
+            format!("Низкий заряд: {}", event.device_name)
+        };
+        let body = format!(
+            "Осталось {}% (порог {}%). Пора подключить зарядку.",
+            event.percent, event.threshold
+        );
+        let mut n = Notification::new();
+        n.appname("WattPeek")
+            .summary(&summary)
+            .body(&body)
+            .urgency(if event.is_critical {
+                Urgency::Critical
+            } else {
+                Urgency::Normal
+            });
+
+        #[cfg(target_os = "linux")]
+        n.hint(notify_rust::Hint::SuppressSound(true));
+
+        if let Err(err) = n.show() {
+            warn!("Failed to display desktop notification: {err}");
+        }
+    }
+
+    pub async fn run_daemon_loop(self: Arc<Self>, open_hud_on_start: bool) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback IPC");
+        let port = listener.local_addr().unwrap().port();
+        *self.ipc_port.lock().unwrap() = port;
+
+        let port_path = daemon_port_file();
+        if let Some(parent) = port_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&port_path, port.to_string());
+        info!("WattPeek daemon listening on 127.0.0.1:{port}");
+
+        // Initial poll + optionally open HUD immediately on startup.
+        self.refresh_once().await;
+        if open_hud_on_start {
+            self.show_hud();
+        }
+
+        // Background device polling task.
+        let poll_self = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let secs = poll_self.config_snapshot().effective_poll_secs();
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(secs)) => {}
+                    _ = poll_self.wake_poll.notified() => {}
+                }
+                poll_self.refresh_once().await;
+            }
+        });
+
+        // Reap exited HUD child processes so tray menu immediately switches to "Показать окно".
+        let watch_self = self.clone();
+        tokio::spawn(async move {
+            let mut prev_open = open_hud_on_start;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                let now_open = watch_self.is_hud_open();
+                if now_open != prev_open {
+                    prev_open = now_open;
+                    watch_self.tray_wake.notify_one();
+                }
+            }
+        });
+
+        // IPC accept loop.
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let b = self.clone();
+            tokio::spawn(async move {
+                Self::handle_ipc_client(b, stream).await;
+            });
+        }
+    }
+
+    async fn handle_ipc_client(backend: Arc<Self>, stream: tokio::net::TcpStream) {
+        let (read_half, mut write_half) = stream.into_split();
+        let mut lines = BufReader::new(read_half).lines();
+        let mut rx = backend.server_tx.subscribe();
+
+        let (tx_out, mut rx_out) = tokio::sync::mpsc::unbounded_channel::<ServerMsg>();
+        let writer_task = tokio::spawn(async move {
+            while let Some(msg) = rx_out.recv().await {
+                if let Ok(json) = serde_json::to_string(&msg) {
+                    if write_half.write_all(json.as_bytes()).await.is_err()
+                        || write_half.write_all(b"\n").await.is_err()
+                        || write_half.flush().await.is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let fwd_tx = tx_out.clone();
+        let broadcast_task = tokio::spawn(async move {
+            while let Ok(msg) = rx.recv().await {
+                if fwd_tx.send(msg).is_err() {
+                    break;
+                }
+            }
+        });
+
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(cmd) = serde_json::from_str::<ClientMsg>(&line) else {
+                continue;
+            };
+            match cmd {
+                ClientMsg::Subscribe => {
+                    let _ = tx_out.send(ServerMsg::Snapshot(backend.snapshot()));
+                }
+                ClientMsg::ShowHud => backend.show_hud(),
+                ClientMsg::UpdateConfig(cfg) => backend.set_config(cfg),
+                ClientMsg::SetAutostart(enable) => {
+                    if let Err(err) = crate::autostart::set_enabled(enable) {
+                        warn!("Failed to update autostart: {err}");
+                    }
+                    let _ = tx_out.send(ServerMsg::Snapshot(backend.snapshot()));
+                }
+                ClientMsg::RefreshNow => backend.trigger_refresh(),
+                ClientMsg::HideToTray => backend.hide_hud(),
+                ClientMsg::QuitAll => backend.quit_all(),
+            }
+        }
+
+        broadcast_task.abort();
+        writer_task.abort();
+    }
+}

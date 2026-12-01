@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/providers-linux",
+    "crates/providers-windows",
+    "crates/providers-hid",
+    "apps/wattpeek",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"

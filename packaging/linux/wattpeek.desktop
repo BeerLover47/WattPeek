@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=WattPeek
+Comment=Монитор заряда беспроводных устройств
+Exec=/home/beerlover47/.local/bin/wattpeek
+Icon=/home/beerlover47/vibecoding/apps/wattpeek/assets/icon.png
+Terminal=false
+Type=Application
+Categories=Utility;System;
+StartupNotify=false
+StartupWMClass=wattpeek

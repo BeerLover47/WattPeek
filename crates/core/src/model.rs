@@ -1,0 +1,263 @@
+use serde::{Deserialize, Serialize};
+
+/// Category of a tracked wireless or USB peripheral.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceCategory {
+    Headphones,
+    Earbuds,
+    Mouse,
+    Keyboard,
+    Gamepad,
+    Stylus,
+    Other,
+}
+
+impl DeviceCategory {
+    /// Human-readable Russian category label used when device model names are hidden.
+    pub fn label_ru(self) -> &'static str {
+        match self {
+            Self::Headphones | Self::Earbuds => "Наушники",
+            Self::Mouse => "Мышь",
+            Self::Keyboard => "Клавиатура",
+            Self::Gamepad => "Геймпад",
+            Self::Stylus => "Стилус",
+            Self::Other => "Устройство",
+        }
+    }
+}
+
+/// Transport used by the peripheral.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionKind {
+    Bluetooth,
+    BluetoothLE,
+    UsbDongle,
+    WiredUsb,
+    Unknown,
+}
+
+/// Battery charging state.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargingState {
+    Charging,
+    Discharging,
+    Full,
+    Unknown,
+}
+
+/// Secondary battery cell (e.g. left/right earbuds or charging case).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SubBattery {
+    pub label: String,
+    pub percent: u8,
+    pub charging: ChargingState,
+}
+
+/// Normalized device battery telemetry shared across OS providers and UI.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DeviceBattery {
+    pub id: String,
+    /// Display name (category label by default, or raw name when `show_device_names` is enabled).
+    pub name: String,
+    /// Raw hardware/OS product string kept internally for classification, deduplication, and future display.
+    pub raw_name: Option<String>,
+    pub alias: Option<String>,
+    pub category: DeviceCategory,
+    pub connection: ConnectionKind,
+    pub percent: Option<u8>,
+    pub sub_batteries: Vec<SubBattery>,
+    pub charging: ChargingState,
+    pub voltage_mv: Option<u16>,
+    pub source: String,
+    pub updated_at_epoch: u64,
+    pub estimated_hours_left: Option<f32>,
+    pub hidden: bool,
+}
+
+impl DeviceBattery {
+    /// Returns user-defined alias if set, otherwise `name`.
+    pub fn display_name(&self) -> &str {
+        self.alias
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.name)
+    }
+
+    /// Infers a category heuristically from a device name when OS/HID metadata is generic.
+    pub fn infer_category_from_name(name: &str) -> DeviceCategory {
+        let lower = name.to_ascii_lowercase();
+        if lower.contains("mouse")
+            || lower.contains("mice")
+            || lower.contains("superlight")
+            || lower.contains("mx master")
+            || lower.contains("mx anywhere")
+            || lower.contains("deathadder")
+            || lower.contains("viper")
+            || lower.contains("basilisk")
+            || lower.contains("aerox")
+            || lower.contains("g305")
+            || lower.contains("g502")
+            || lower.contains("g703")
+            || lower.contains("g903")
+        {
+            DeviceCategory::Mouse
+        } else if lower.contains("keyboard")
+            || lower.contains("kbd")
+            || lower.contains("keychron")
+            || lower.contains("mx keys")
+            || lower.contains("g915")
+            || lower.contains("nuphy")
+            || lower.contains("wooting")
+        {
+            DeviceCategory::Keyboard
+        } else if lower.contains("controller")
+            || lower.contains("gamepad")
+            || lower.contains("dualsense")
+            || lower.contains("dualshock")
+            || lower.contains("wireless controller")
+            || lower.contains("xbox")
+            || lower.contains("joy-con")
+            || lower.contains("pro controller")
+        {
+            DeviceCategory::Gamepad
+        } else if lower.contains("pen") || lower.contains("stylus") || lower.contains("pencil") {
+            DeviceCategory::Stylus
+        } else if lower.contains("airpods max")
+            || lower.contains("wh-")
+            || lower.contains("qc35")
+            || lower.contains("qc45")
+            || lower.contains("nc700")
+            || (lower.contains("quietcomfort")
+                && !lower.contains("earbuds")
+                && !lower.contains("buds"))
+            || lower.contains("momentum 4")
+            || lower.contains("momentum 3")
+            || lower.contains("arctis")
+            || lower.contains("hyperx cloud")
+            || lower.contains("cloud alpha")
+            || lower.contains("cloud ii")
+            || lower.contains("cloud iii")
+            || lower.contains("cloud flight")
+            || lower.contains("cloud stinger")
+            || lower.contains("g pro x")
+            || lower.contains("g733")
+            || lower.contains("g535")
+            || lower.contains("g435")
+            || lower.contains("g935")
+            || lower.contains("barracuda")
+            || lower.contains("blackshark")
+            || lower.contains("kraken")
+            || lower.contains("corsair void")
+            || lower.contains("hs80")
+            || lower.contains("virtuoso")
+            || lower.contains("studio3")
+            || lower.contains("solo3")
+            || lower.contains("solo4")
+            || lower.contains("studio pro")
+            || lower.contains("marshall major")
+            || lower.contains("marshall monitor")
+            || lower.contains("ath-m")
+            || lower.contains("px7")
+            || lower.contains("px8")
+            || lower.contains("over-ear")
+            || lower.contains("on-ear")
+        {
+            DeviceCategory::Headphones
+        } else if lower.contains("earbuds")
+            || lower.contains("buds")
+            || lower.contains("airpods")
+            || lower.contains("wf-")
+            || lower.contains("freebuds")
+            || lower.contains("linkbuds")
+            || lower.contains("tws")
+            || lower.contains("in-ear")
+            || lower.contains("nothing ear")
+            || lower.contains("ear (")
+            || lower.contains("ear 2")
+            || lower.contains("powerbeats")
+            || lower.contains("beats fit")
+            || lower.contains("soundcore liberty")
+            || lower.contains("space a40")
+            || lower.contains("qcy")
+            || lower.contains("haylou")
+            || lower.contains("motif")
+            || lower.contains("minor")
+            || lower.contains("tour pro")
+            || lower.contains("tune flex")
+            || lower.contains("live free")
+            || lower.contains("momentum true")
+            || lower.contains("soundpeats")
+            || lower.contains("enco ")
+        {
+            DeviceCategory::Earbuds
+        } else if lower.contains("headphone")
+            || lower.contains("headset")
+            || lower.contains("audio")
+            || lower.contains("ear")
+            || lower.contains("jbl")
+            || lower.contains("marshall")
+            || lower.contains("sennheiser")
+            || lower.contains("bose")
+        {
+            DeviceCategory::Headphones
+        } else {
+            DeviceCategory::Other
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DeviceBattery;
+    use super::DeviceCategory;
+
+    #[test]
+    fn distinguishes_earbuds_and_over_ear_headphones() {
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("AirPods Pro (2nd gen)"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("AirPods Max"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Sony WF-1000XM5"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Sony WH-1000XM5"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Galaxy Buds2 Pro"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("SteelSeries Arctis Nova 7"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Bose QuietComfort Earbuds II"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Bose QuietComfort 45"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(DeviceCategory::Earbuds.label_ru(), "Наушники");
+    }
+}
+
+/// Low-battery alert emitted after crossing a configured threshold.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NotificationEvent {
+    pub device_id: String,
+    pub device_name: String,
+    pub percent: u8,
+    pub threshold: u8,
+    pub is_critical: bool,
+}
