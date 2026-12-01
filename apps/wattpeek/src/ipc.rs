@@ -1,4 +1,4 @@
-use battmon_core::{AppConfig, DeviceBattery};
+use battmon_core::{AppConfig, DeviceBattery, DiagnosticSnapshot};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -12,6 +12,8 @@ pub struct SnapshotDto {
     pub config: AppConfig,
     #[serde(default)]
     pub autostart_enabled: bool,
+    #[serde(default)]
+    pub diagnostics: DiagnosticSnapshot,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,7 +31,7 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload")]
 pub enum ServerMsg {
-    Snapshot(SnapshotDto),
+    Snapshot(Box<SnapshotDto>),
     CloseHud,
     FocusHud,
 }
@@ -85,6 +87,7 @@ impl HudClient {
                 devices: Vec::new(),
                 config: AppConfig::default(),
                 autostart_enabled: crate::autostart::is_enabled(),
+                diagnostics: DiagnosticSnapshot::default(),
             }),
             ctx: Mutex::new(None),
         });
@@ -99,7 +102,7 @@ impl HudClient {
                 match msg {
                     ServerMsg::Snapshot(dto) => {
                         if let Ok(mut guard) = c_reader.snapshot.write() {
-                            *guard = dto;
+                            *guard = *dto;
                         }
                         c_reader.request_repaint();
                     }
@@ -150,6 +153,7 @@ impl HudClient {
             devices: Vec::new(),
             config: AppConfig::default(),
             autostart_enabled: false,
+            diagnostics: DiagnosticSnapshot::default(),
         })
     }
 

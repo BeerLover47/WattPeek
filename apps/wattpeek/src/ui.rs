@@ -1,6 +1,7 @@
 use crate::ipc::{ClientMsg, HudClient};
 use battmon_core::{
-    AppConfig, ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, UiTheme,
+    AppConfig, ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, DiagnosticSnapshot,
+    ProbeOutcome, UiLayout, UiTheme,
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, Frame,
@@ -182,9 +183,147 @@ impl ThemePalette {
     }
 }
 
+#[derive(Clone, Copy)]
+struct LayoutStyle {
+    layout: UiLayout,
+    panel_radius: u8,
+    control_radius: u8,
+    switch_radius: u8,
+    icon_btn_size: f32,
+    btn_height: f32,
+    show_panel_bg: bool,
+    show_panel_border: bool,
+    show_btn_border: bool,
+    transparent_idle_btn: bool,
+    square_knob: bool,
+    use_mono_labels: bool,
+    compact_spacing: bool,
+}
+
+impl LayoutStyle {
+    fn from_layout(layout: UiLayout) -> Self {
+        match layout {
+            UiLayout::Flyout => Self {
+                layout,
+                panel_radius: 8,
+                control_radius: 7,
+                switch_radius: 10,
+                icon_btn_size: 28.0,
+                btn_height: 28.0,
+                show_panel_bg: false,
+                show_panel_border: false,
+                show_btn_border: false,
+                transparent_idle_btn: false,
+                square_knob: false,
+                use_mono_labels: false,
+                compact_spacing: false,
+            },
+            UiLayout::Minimal => Self {
+                layout,
+                panel_radius: 0,
+                control_radius: 3,
+                switch_radius: 2,
+                icon_btn_size: 26.0,
+                btn_height: 26.0,
+                show_panel_bg: false,
+                show_panel_border: false,
+                show_btn_border: false,
+                transparent_idle_btn: true,
+                square_knob: true,
+                use_mono_labels: false,
+                compact_spacing: false,
+            },
+            UiLayout::Compact => Self {
+                layout,
+                panel_radius: 5,
+                control_radius: 4,
+                switch_radius: 4,
+                icon_btn_size: 24.0,
+                btn_height: 24.0,
+                show_panel_bg: true,
+                show_panel_border: true,
+                show_btn_border: true,
+                transparent_idle_btn: false,
+                square_knob: false,
+                use_mono_labels: true,
+                compact_spacing: true,
+            },
+            UiLayout::Meter => Self {
+                layout,
+                panel_radius: 12,
+                control_radius: 12,
+                switch_radius: 10,
+                icon_btn_size: 28.0,
+                btn_height: 28.0,
+                show_panel_bg: true,
+                show_panel_border: false,
+                show_btn_border: false,
+                transparent_idle_btn: false,
+                square_knob: false,
+                use_mono_labels: false,
+                compact_spacing: false,
+            },
+            UiLayout::Studio => Self {
+                layout,
+                panel_radius: 4,
+                control_radius: 3,
+                switch_radius: 2,
+                icon_btn_size: 26.0,
+                btn_height: 26.0,
+                show_panel_bg: true,
+                show_panel_border: true,
+                show_btn_border: true,
+                transparent_idle_btn: false,
+                square_knob: true,
+                use_mono_labels: true,
+                compact_spacing: false,
+            },
+        }
+    }
+
+    fn panel_frame(self, pal: &ThemePalette, nested: bool) -> Frame {
+        let fill = if !self.show_panel_bg {
+            Color32::TRANSPARENT
+        } else if nested {
+            pal.shell
+        } else {
+            pal.card
+        };
+        let stroke = if self.show_panel_border {
+            Stroke::new(1.0_f32, pal.border)
+        } else {
+            Stroke::NONE
+        };
+        let margin = if !self.show_panel_bg {
+            Margin::symmetric(2, 4)
+        } else if self.compact_spacing {
+            Margin::symmetric(10, 8)
+        } else {
+            Margin::symmetric(12, 10)
+        };
+        Frame::NONE
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(self.panel_radius))
+            .inner_margin(margin)
+    }
+
+    fn draw_divider(ui: &mut egui::Ui, pal: &ThemePalette) {
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(pal.border.r(), pal.border.g(), pal.border.b(), 140),
+        );
+    }
+}
+
 pub struct WattPeekApp {
     client: Arc<HudClient>,
     show_settings: bool,
+    show_diagnostics: bool,
+    diag_copied_until: Option<f64>,
     show_close_modal: bool,
     editing_id: Option<String>,
     editing_buf: String,
@@ -198,6 +337,10 @@ impl WattPeekApp {
         let initial_theme = client.snapshot().config.theme;
         configure_visuals(&cc.egui_ctx, initial_theme);
         client.bind_egui_ctx(cc.egui_ctx.clone());
+        if let Some([x, y]) = crate::compute_hud_anchor_pos(cc.egui_ctx.pixels_per_point()) {
+            cc.egui_ctx
+                .send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(x, y)));
+        }
 
         let logo_texture = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon_64.png"))
             .ok()
@@ -213,6 +356,8 @@ impl WattPeekApp {
         Self {
             client,
             show_settings: false,
+            show_diagnostics: false,
+            diag_copied_until: None,
             show_close_modal: false,
             editing_id: None,
             editing_buf: String::new(),
@@ -258,6 +403,33 @@ fn install_cyrillic_font(ctx: &egui::Context) {
         .or_default()
         .push("liberation".to_owned());
     ctx.set_fonts(fonts);
+}
+
+fn format_diagnostic_report(diag: &DiagnosticSnapshot) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("WattPeek Diagnostics (os={})", std::env::consts::OS));
+    for p in &diag.providers {
+        match &p.error {
+            Some(err) => lines.push(format!("provider {} => ERR: {err}", p.name)),
+            None => lines.push(format!("provider {} => ok ({} devices)", p.name, p.device_count)),
+        }
+    }
+    for pr in &diag.probes {
+        let vid_pid = match (pr.vendor_id, pr.product_id) {
+            (Some(v), Some(p)) => format!("{v:04X}:{p:04X}"),
+            _ => "-".into(),
+        };
+        let up = match (pr.usage_page, pr.usage) {
+            (Some(up), Some(u)) => format!("{up:04X}:{u:04X}"),
+            (Some(up), None) => format!("{up:04X}"),
+            _ => "-".into(),
+        };
+        lines.push(format!(
+            "[{}] {} vid_pid={} up_u={} outcome={:?} detail={}",
+            pr.provider, pr.label, vid_pid, up, pr.outcome, pr.detail
+        ));
+    }
+    lines.join("\n")
 }
 
 fn level_color(pct: Option<u8>, charging: ChargingState, is_light: bool) -> Color32 {
@@ -350,20 +522,22 @@ enum HeaderIcon {
 fn header_icon_button(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
+    style: LayoutStyle,
     icon: HeaderIcon,
     active: bool,
     tooltip: &str,
 ) -> egui::Response {
-    let size = Vec2::splat(28.0);
+    let size = Vec2::splat(style.icon_btn_size);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let bg = if active {
         pal.primary
     } else if resp.hovered() {
         pal.btn_hover
+    } else if style.transparent_idle_btn {
+        Color32::TRANSPARENT
     } else {
         pal.btn_bg
     };
-    let border = if active { pal.primary } else { pal.border };
     let fg = if active {
         Color32::WHITE
     } else if resp.hovered() {
@@ -373,13 +547,14 @@ fn header_icon_button(
     };
 
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, CornerRadius::same(8), bg);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
+    let rad = CornerRadius::same(style.control_radius);
+    if bg != Color32::TRANSPARENT {
+        p.rect_filled(rect, rad, bg);
+    }
+    if style.show_btn_border || active {
+        let border = if active { pal.primary } else { pal.border };
+        p.rect_stroke(rect, rad, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    }
 
     let c = rect.center();
     let s = Stroke::new(1.6_f32, fg);
@@ -409,37 +584,80 @@ fn header_icon_button(
         .on_hover_text(tooltip)
 }
 
-fn action_pill_button(
-    ui: &mut egui::Ui,
-    text: &str,
+#[derive(Clone, Copy)]
+struct ButtonColors {
     bg: Color32,
-    bg_hover: Color32,
+    hover: Color32,
     border: Color32,
     fg: Color32,
+}
+
+impl ButtonColors {
+    fn neutral(pal: &ThemePalette) -> Self {
+        Self {
+            bg: pal.btn_bg,
+            hover: pal.btn_hover,
+            border: pal.border,
+            fg: pal.text,
+        }
+    }
+
+    fn primary(pal: &ThemePalette) -> Self {
+        Self {
+            bg: pal.primary,
+            hover: pal.primary_hover,
+            border: pal.primary,
+            fg: Color32::WHITE,
+        }
+    }
+}
+
+fn action_pill_button(
+    ui: &mut egui::Ui,
+    style: LayoutStyle,
+    text: &str,
+    colors: ButtonColors,
     width: Option<f32>,
 ) -> egui::Response {
-    let font = egui::FontId::proportional(12.0);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
-    let w = width.unwrap_or(galley.size().x + 24.0);
-    let h = 30.0_f32;
+    let font_size = if style.compact_spacing { 11.0 } else { 11.5 };
+    let font = if style.use_mono_labels {
+        egui::FontId::monospace(font_size)
+    } else {
+        egui::FontId::proportional(font_size)
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, colors.fg);
+    let pad = if style.compact_spacing { 16.0 } else { 22.0 };
+    let w = width.unwrap_or(galley.size().x + pad);
+    let h = style.btn_height;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
 
-    let fill = if resp.hovered() { bg_hover } else { bg };
+    let fill = if resp.hovered() {
+        colors.hover
+    } else if style.transparent_idle_btn && colors.bg != colors.border {
+        Color32::TRANSPARENT
+    } else {
+        colors.bg
+    };
+    let rad = CornerRadius::same(style.control_radius);
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, CornerRadius::same(10), fill);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(10),
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
+    if fill != Color32::TRANSPARENT {
+        p.rect_filled(rect, rad, fill);
+    }
+    if style.show_btn_border || style.transparent_idle_btn {
+        let stroke_col = if style.transparent_idle_btn && !style.show_btn_border {
+            Color32::from_rgba_unmultiplied(colors.border.r(), colors.border.g(), colors.border.b(), 120)
+        } else {
+            colors.border
+        };
+        p.rect_stroke(rect, rad, Stroke::new(1.0_f32, stroke_col), egui::StrokeKind::Inside);
+    }
     p.galley(
         Pos2::new(
             rect.center().x - galley.size().x * 0.5,
             rect.center().y - galley.size().y * 0.5,
         ),
         galley,
-        fg,
+        colors.fg,
     );
 
     resp.on_hover_cursor(CursorIcon::PointingHand)
@@ -522,32 +740,66 @@ fn draw_category_icon(painter: &egui::Painter, rect: Rect, category: DeviceCateg
     }
 }
 
-fn toggle_switch(ui: &mut egui::Ui, pal: &ThemePalette, label: &str, value: &mut bool) -> bool {
+fn toggle_switch(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    style: LayoutStyle,
+    label: &str,
+    value: &mut bool,
+) -> bool {
     let mut changed = false;
+    let label_size = if style.compact_spacing { 11.5 } else { 12.0 };
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(12.0).color(pal.text));
+        ui.label(RichText::new(label).size(label_size).color(pal.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let desired = Vec2::new(36.0, 20.0);
+            let desired = if style.compact_spacing {
+                Vec2::new(32.0, 17.0)
+            } else {
+                Vec2::new(36.0, 20.0)
+            };
             let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
             if resp.clicked() {
                 *value = !*value;
                 changed = true;
             }
             let bg = if *value {
-                Color32::from_rgb(52, 211, 153)
+                if style.layout == UiLayout::Studio {
+                    pal.primary
+                } else {
+                    Color32::from_rgb(52, 211, 153)
+                }
             } else if resp.hovered() {
                 pal.btn_hover
             } else {
                 pal.bar_track
             };
             let p = ui.painter_at(rect);
-            p.rect_filled(rect, CornerRadius::same(10), bg);
-            let knob_x = if *value {
-                rect.right() - 10.0
+            let rad = CornerRadius::same(style.switch_radius);
+            p.rect_filled(rect, rad, bg);
+            if style.show_btn_border && !*value {
+                p.rect_stroke(rect, rad, Stroke::new(1.0_f32, pal.border), egui::StrokeKind::Inside);
+            }
+            if style.square_knob {
+                let k_size = rect.height() - 6.0;
+                let kx = if *value {
+                    rect.right() - k_size - 3.0
+                } else {
+                    rect.left() + 3.0
+                };
+                let k_rect = Rect::from_min_size(
+                    Pos2::new(kx, rect.top() + 3.0),
+                    Vec2::splat(k_size),
+                );
+                p.rect_filled(k_rect, CornerRadius::same(1), Color32::WHITE);
             } else {
-                rect.left() + 10.0
-            };
-            p.circle_filled(Pos2::new(knob_x, rect.center().y), 7.0_f32, Color32::WHITE);
+                let r = (rect.height() - 6.0) * 0.5;
+                let knob_x = if *value {
+                    rect.right() - r - 3.0
+                } else {
+                    rect.left() + r + 3.0
+                };
+                p.circle_filled(Pos2::new(knob_x, rect.center().y), r, Color32::WHITE);
+            }
             resp.on_hover_cursor(CursorIcon::PointingHand);
         });
     });
@@ -574,99 +826,128 @@ impl eframe::App for WattPeekApp {
         let cfg = &snap.config;
         let autostart_enabled = snap.autostart_enabled;
         let pal = ThemePalette::from_theme(cfg.theme);
+        let style = LayoutStyle::from_layout(cfg.layout);
 
         if self.applied_theme != Some(cfg.theme) {
             configure_visuals(ctx, cfg.theme);
             self.applied_theme = Some(cfg.theme);
         }
 
+        let shell_margin = if style.compact_spacing {
+            Margin::symmetric(14, 12)
+        } else {
+            Margin::symmetric(16, 14)
+        };
         let shell_frame = Frame::NONE
             .fill(pal.shell)
             .stroke(Stroke::new(1.0_f32, pal.border))
-            .inner_margin(Margin::symmetric(16, 14));
+            .inner_margin(shell_margin);
 
         egui::CentralPanel::default()
             .frame(shell_frame)
             .show(ctx, |ui| {
-                self.render_header(ui, &pal, cfg);
-                ui.add_space(10.0);
+                self.render_header(ui, &pal, style, cfg);
+                ui.add_space(if style.compact_spacing { 8.0 } else { 10.0 });
 
                 if self.show_settings {
                     egui::ScrollArea::vertical()
                         .max_height(356.0)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            self.render_settings(ui, &pal, cfg, autostart_enabled);
+                            self.render_settings(
+                                ui,
+                                &pal,
+                                style,
+                                cfg,
+                                autostart_enabled,
+                                &snap.diagnostics,
+                            );
                             ui.add_space(10.0);
-                            self.render_device_list(ui, &pal, cfg, &snap.devices, false);
+                            self.render_device_list(ui, &pal, style, cfg, &snap.devices, false);
                         });
                 } else {
-                    self.render_device_list(ui, &pal, cfg, &snap.devices, true);
+                    self.render_device_list(ui, &pal, style, cfg, &snap.devices, true);
                 }
 
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    self.render_footer(ui, &pal, cfg, &snap.devices);
+                    self.render_footer(ui, &pal, style, cfg, &snap.devices);
                 });
             });
 
         if self.show_close_modal {
-            self.render_close_modal(ctx, &pal);
+            self.render_close_modal(ctx, &pal, style);
         }
     }
 }
 
 impl WattPeekApp {
-    fn render_header(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, cfg: &AppConfig) {
+    fn render_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        style: LayoutStyle,
+        cfg: &AppConfig,
+    ) {
         ui.horizontal(|ui| {
             if let Some(tex) = &self.logo_texture {
+                let logo_sz = if style.compact_spacing { 18.0 } else { 20.0 };
                 ui.add(
-                    egui::Image::new((tex.id(), Vec2::splat(20.0)))
-                        .corner_radius(CornerRadius::same(5)),
+                    egui::Image::new((tex.id(), Vec2::splat(logo_sz)))
+                        .corner_radius(CornerRadius::same(style.control_radius.min(6))),
                 );
                 ui.add_space(2.0);
             }
-            ui.label(
-                RichText::new("WattPeek")
-                    .size(15.5)
-                    .strong()
-                    .color(pal.text),
-            );
+            let title_text = if style.layout == UiLayout::Studio {
+                "WATTPEEK"
+            } else {
+                "WattPeek"
+            };
+            let mut title_rt = RichText::new(title_text)
+                .size(if style.compact_spacing { 14.0 } else { 15.5 })
+                .strong()
+                .color(pal.text);
+            if style.use_mono_labels {
+                title_rt = title_rt.monospace();
+            }
+            ui.label(title_rt);
 
             ui.add_space(4.0);
 
-            let (demo_text, bg, bg_hover, border, fg) = if cfg.demo_mode {
+            let (demo_text, demo_colors) = if cfg.demo_mode {
                 (
                     "Демо: Вкл",
-                    Color32::from_rgb(66, 52, 24),
-                    Color32::from_rgb(84, 65, 28),
-                    Color32::from_rgb(217, 159, 34),
-                    Color32::from_rgb(252, 211, 77),
+                    ButtonColors {
+                        bg: Color32::from_rgb(66, 52, 24),
+                        hover: Color32::from_rgb(84, 65, 28),
+                        border: Color32::from_rgb(217, 159, 34),
+                        fg: Color32::from_rgb(252, 211, 77),
+                    },
                 )
             } else {
                 (
                     "Демо: Выкл",
-                    pal.btn_bg,
-                    pal.btn_hover,
-                    pal.border,
-                    pal.muted,
+                    ButtonColors {
+                        fg: pal.muted,
+                        ..ButtonColors::neutral(pal)
+                    },
                 )
             };
 
-            let demo_btn = action_pill_button(ui, demo_text, bg, bg_hover, border, fg, None)
+            let demo_btn = action_pill_button(ui, style, demo_text, demo_colors, None)
                 .on_hover_text("Тестовые устройства для просмотра интерфейса без реальных гаджетов");
             if demo_btn.clicked() {
                 self.client.update_config(|c| c.demo_mode = !c.demo_mode);
             }
 
-            // Drag spacer
-            let drag_w = (ui.available_width() - 98.0).max(8.0);
-            let (_, drag_resp) = ui.allocate_exact_size(Vec2::new(drag_w, 28.0), Sense::drag());
+            let drag_w = (ui.available_width() - (style.icon_btn_size * 3.0 + 14.0)).max(8.0);
+            let (_, drag_resp) =
+                ui.allocate_exact_size(Vec2::new(drag_w, style.icon_btn_size), Sense::drag());
             if drag_resp.drag_started() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if header_icon_button(ui, pal, HeaderIcon::Close, false, "Свернуть или закрыть")
+                if header_icon_button(ui, pal, style, HeaderIcon::Close, false, "Свернуть или закрыть")
                     .clicked()
                 {
                     self.show_close_modal = true;
@@ -674,6 +955,7 @@ impl WattPeekApp {
                 if header_icon_button(
                     ui,
                     pal,
+                    style,
                     HeaderIcon::Settings,
                     self.show_settings,
                     "Настройки",
@@ -682,188 +964,376 @@ impl WattPeekApp {
                 {
                     self.show_settings = !self.show_settings;
                 }
-                if header_icon_button(ui, pal, HeaderIcon::Refresh, false, "Обновить устройства")
+                if header_icon_button(ui, pal, style, HeaderIcon::Refresh, false, "Обновить устройства")
                     .clicked()
                 {
                     self.client.send(ClientMsg::RefreshNow);
                 }
             });
         });
+
+        if matches!(style.layout, UiLayout::Minimal | UiLayout::Flyout) {
+            ui.add_space(6.0);
+            LayoutStyle::draw_divider(ui, pal);
+        }
     }
 
     fn render_settings(
         &mut self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,
+        style: LayoutStyle,
         cfg: &AppConfig,
         autostart_enabled: bool,
+        diagnostics: &DiagnosticSnapshot,
     ) {
-        Frame::NONE
-            .fill(pal.card)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::symmetric(14, 12))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 7.0;
+        style.panel_frame(pal, false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
 
-                let mut notify = cfg.notifications_enabled;
-                if toggle_switch(ui, pal, "Тихие уведомления о разряде", &mut notify) {
-                    self.client
-                        .update_config(|c| c.notifications_enabled = notify);
-                }
-                ui.label(
-                    RichText::new(format!(
-                        "Приходят без звука в центр уведомлений при заряде ниже {}%.",
-                        cfg.low_threshold
-                    ))
-                    .size(10.5)
-                    .color(pal.muted),
-                );
+            let mut notify = cfg.notifications_enabled;
+            if toggle_switch(ui, pal, style, "Тихие уведомления о разряде", &mut notify) {
+                self.client
+                    .update_config(|c| c.notifications_enabled = notify);
+            }
+            ui.label(
+                RichText::new(format!(
+                    "Приходят без звука в центр уведомлений при заряде ниже {}%.",
+                    cfg.low_threshold
+                ))
+                .size(10.5)
+                .color(pal.muted),
+            );
 
-                ui.add_space(2.0);
+            ui.add_space(2.0);
 
-                let mut dev_mode = cfg.dev_mode;
-                if toggle_switch(ui, pal, "Режим разработчика", &mut dev_mode) {
-                    self.client.update_config(|c| c.dev_mode = dev_mode);
-                }
+            let mut tray_pct = cfg.tray_show_percent;
+            if toggle_switch(ui, pal, style, "Процент заряда в трее", &mut tray_pct) {
+                self.client
+                    .update_config(|c| c.tray_show_percent = tray_pct);
+            }
 
-                if cfg.dev_mode {
-                    ui.add_space(4.0);
-                    Frame::NONE
-                        .fill(pal.shell)
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(10, 10))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 7.0;
-                            ui.label(
-                                RichText::new("НАСТРОЙКИ И ЭКСПЕРИМЕНТЫ")
-                                    .size(10.0)
-                                    .strong()
-                                    .color(pal.muted),
-                            );
+            ui.add_space(2.0);
 
-                            // Theme palette selector (2 columns x 5 rows)
-                            ui.label(RichText::new("Цвет интерфейса").size(12.0).color(pal.text));
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                                let pill_w = ((ui.available_width() - 6.0) * 0.5).floor().max(110.0);
-                                for theme in UiTheme::ALL {
-                                    let t_pal = ThemePalette::from_theme(theme);
-                                    let selected = cfg.theme == theme;
-                                    let (rect, resp) = ui.allocate_exact_size(
-                                        Vec2::new(pill_w, 25.0),
-                                        Sense::click(),
-                                    );
-                                    let p = ui.painter_at(rect);
-                                    let bg = if selected {
-                                        pal.primary
-                                    } else if resp.hovered() {
-                                        pal.btn_hover
-                                    } else {
-                                        pal.btn_bg
-                                    };
-                                    p.rect_filled(rect, CornerRadius::same(8), bg);
-                                    p.rect_stroke(
-                                        rect,
-                                        CornerRadius::same(8),
-                                        Stroke::new(
-                                            1.0_f32,
-                                            if selected { pal.primary } else { pal.border },
-                                        ),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    p.circle_filled(
-                                        Pos2::new(rect.left() + 13.0, rect.center().y),
-                                        5.5_f32,
-                                        t_pal.swatch,
-                                    );
-                                    p.text(
-                                        Pos2::new(rect.left() + 24.0, rect.center().y),
-                                        egui::Align2::LEFT_CENTER,
-                                        theme.label_ru(),
-                                        egui::FontId::proportional(10.5),
-                                        if selected { Color32::WHITE } else { pal.text },
-                                    );
-                                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                        self.client.update_config(|c| c.theme = theme);
-                                    }
-                                }
-                            });
-
-                            // Cross-platform login autostart toggle
-                            let mut auto = autostart_enabled;
-                            if toggle_switch(ui, pal, "Автозапуск при входе", &mut auto) {
-                                self.client.set_autostart(auto);
-                            }
-
-                            // Notification threshold
-                            let mut low_thresh = cfg.low_threshold;
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Порог уведомлений")
-                                        .size(12.0)
-                                        .color(pal.text),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Slider::new(&mut low_thresh, 5..=50).suffix("%"))
-                                        .changed()
-                                    {
-                                        self.client
-                                            .update_config(|c| c.low_threshold = low_thresh);
-                                    }
-                                });
-                            });
-
-                            // Experimental features
-                            let mut show_names = cfg.show_device_names;
-                            if toggle_switch(ui, pal, "Названия моделей (эксп.)", &mut show_names)
-                            {
-                                self.client
-                                    .update_config(|c| c.show_device_names = show_names);
-                            }
-
-                            let mut show_tel = cfg.show_telemetry;
-                            if toggle_switch(
-                                ui,
-                                pal,
-                                "Вольтаж и источник (эксп.)",
-                                &mut show_tel,
-                            ) {
-                                self.client.update_config(|c| c.show_telemetry = show_tel);
-                            }
-
-                            let mut fast = cfg.fast_polling;
-                            if toggle_switch(ui, pal, "Быстрый опрос 5 сек (эксп.)", &mut fast) {
-                                self.client.update_config(|c| c.fast_polling = fast);
-                            }
-                        });
-                }
-
-                if !cfg.hidden_devices.is_empty() {
-                    ui.add_space(4.0);
-                    if action_pill_button(
-                        ui,
-                        "Показать скрытые устройства",
-                        pal.btn_bg,
-                        pal.btn_hover,
-                        pal.border,
-                        pal.text,
-                        Some(ui.available_width()),
-                    )
-                    .clicked()
-                    {
-                        self.client.update_config(|c| c.hidden_devices.clear());
+            let layout_title = if style.use_mono_labels {
+                RichText::new("ВИД ИНТЕРФЕЙСА (1–5)")
+                    .size(10.0)
+                    .monospace()
+                    .color(pal.muted)
+            } else {
+                RichText::new("Вид интерфейса (1–5 внизу)")
+                    .size(11.0)
+                    .color(pal.muted)
+            };
+            ui.label(layout_title);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(if style.compact_spacing { 4.0 } else { 5.0 });
+                for layout in UiLayout::ALL {
+                    let selected = cfg.layout == layout;
+                    let colors = if selected {
+                        ButtonColors::primary(pal)
+                    } else {
+                        ButtonColors::neutral(pal)
+                    };
+                    if action_pill_button(ui, style, layout.label_ru(), colors, None).clicked() {
+                        self.client.update_config(|c| c.layout = layout);
                     }
                 }
             });
+
+            ui.add_space(2.0);
+
+            let mut dev_mode = cfg.dev_mode;
+            if toggle_switch(ui, pal, style, "Режим разработчика", &mut dev_mode) {
+                self.client.update_config(|c| c.dev_mode = dev_mode);
+            }
+
+            if cfg.dev_mode {
+                ui.add_space(4.0);
+                if !style.show_panel_bg {
+                    LayoutStyle::draw_divider(ui, pal);
+                    ui.add_space(4.0);
+                }
+                style.panel_frame(pal, true).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
+                    let mut dev_hdr = RichText::new("НАСТРОЙКИ И ЭКСПЕРИМЕНТЫ")
+                        .size(10.0)
+                        .strong()
+                        .color(pal.muted);
+                    if style.use_mono_labels {
+                        dev_hdr = dev_hdr.monospace();
+                    }
+                    ui.label(dev_hdr);
+
+                    ui.label(RichText::new("Цвет интерфейса").size(12.0).color(pal.text));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        let pill_w = ((ui.available_width() - 6.0) * 0.5).floor().max(110.0);
+                        for theme in UiTheme::ALL {
+                            let t_pal = ThemePalette::from_theme(theme);
+                            let selected = cfg.theme == theme;
+                            let row_h = if style.compact_spacing { 22.0 } else { 25.0 };
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::new(pill_w, row_h), Sense::click());
+                            let p = ui.painter_at(rect);
+                            let bg = if selected {
+                                pal.primary
+                            } else if resp.hovered() {
+                                pal.btn_hover
+                            } else if style.transparent_idle_btn {
+                                Color32::TRANSPARENT
+                            } else {
+                                pal.btn_bg
+                            };
+                            let rad = CornerRadius::same(style.control_radius);
+                            if bg != Color32::TRANSPARENT {
+                                p.rect_filled(rect, rad, bg);
+                            }
+                            if style.show_btn_border || selected || style.transparent_idle_btn {
+                                let stroke_col = if selected {
+                                    pal.primary
+                                } else if style.transparent_idle_btn && !style.show_btn_border {
+                                    Color32::from_rgba_unmultiplied(
+                                        pal.border.r(),
+                                        pal.border.g(),
+                                        pal.border.b(),
+                                        110,
+                                    )
+                                } else {
+                                    pal.border
+                                };
+                                p.rect_stroke(
+                                    rect,
+                                    rad,
+                                    Stroke::new(1.0_f32, stroke_col),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            p.circle_filled(
+                                Pos2::new(rect.left() + 13.0, rect.center().y),
+                                5.0_f32,
+                                t_pal.swatch,
+                            );
+                            let font = if style.use_mono_labels {
+                                egui::FontId::monospace(10.0)
+                            } else {
+                                egui::FontId::proportional(10.5)
+                            };
+                            p.text(
+                                Pos2::new(rect.left() + 24.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                theme.label_ru(),
+                                font,
+                                if selected { Color32::WHITE } else { pal.text },
+                            );
+                            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                self.client.update_config(|c| c.theme = theme);
+                            }
+                        }
+                    });
+
+                    let mut auto = autostart_enabled;
+                    if toggle_switch(ui, pal, style, "Автозапуск при входе", &mut auto) {
+                        self.client.set_autostart(auto);
+                    }
+
+                    let mut low_thresh = cfg.low_threshold;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Порог уведомлений")
+                                .size(if style.compact_spacing { 11.5 } else { 12.0 })
+                                .color(pal.text),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .add(egui::Slider::new(&mut low_thresh, 5..=50).suffix("%"))
+                                .changed()
+                            {
+                                self.client
+                                    .update_config(|c| c.low_threshold = low_thresh);
+                            }
+                        });
+                    });
+
+                    let mut show_names = cfg.show_device_names;
+                    if toggle_switch(ui, pal, style, "Названия моделей (эксп.)", &mut show_names) {
+                        self.client
+                            .update_config(|c| c.show_device_names = show_names);
+                    }
+
+                    let mut show_tel = cfg.show_telemetry;
+                    if toggle_switch(
+                        ui,
+                        pal,
+                        style,
+                        "Вольтаж и источник (эксп.)",
+                        &mut show_tel,
+                    ) {
+                        self.client.update_config(|c| c.show_telemetry = show_tel);
+                    }
+
+                    let mut fast = cfg.fast_polling;
+                    if toggle_switch(ui, pal, style, "Быстрый опрос 5 сек (эксп.)", &mut fast) {
+                        self.client.update_config(|c| c.fast_polling = fast);
+                    }
+
+                    let mut show_diag = self.show_diagnostics;
+                    if toggle_switch(
+                        ui,
+                        pal,
+                        style,
+                        "Диагностика устройств (эксп.)",
+                        &mut show_diag,
+                    ) {
+                        self.show_diagnostics = show_diag;
+                    }
+
+                    if self.show_diagnostics {
+                        self.render_diagnostics(ui, pal, style, diagnostics);
+                    }
+                });
+            }
+
+            if !cfg.hidden_devices.is_empty() {
+                ui.add_space(4.0);
+                if action_pill_button(
+                    ui,
+                    style,
+                    "Показать скрытые устройства",
+                    ButtonColors::neutral(pal),
+                    Some(ui.available_width()),
+                )
+                .clicked()
+                {
+                    self.client.update_config(|c| c.hidden_devices.clear());
+                }
+            }
+        });
+    }
+
+    fn render_diagnostics(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        style: LayoutStyle,
+        diag: &DiagnosticSnapshot,
+    ) {
+        style.panel_frame(pal, false).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("ПРОВАЙДЕРЫ")
+                        .size(9.5)
+                        .strong()
+                        .color(pal.muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let now = ui.input(|i| i.time);
+                    let copied = self
+                        .diag_copied_until
+                        .map(|until| now < until)
+                        .unwrap_or(false);
+                    let btn_text = if copied {
+                        "Скопировано"
+                    } else {
+                        "Копировать отчёт"
+                    };
+                    if action_pill_button(
+                        ui,
+                        style,
+                        btn_text,
+                        ButtonColors::neutral(pal),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        ui.ctx().copy_text(format_diagnostic_report(diag));
+                        self.diag_copied_until = Some(now + 2.0);
+                    }
+                });
+            });
+
+            ui.add_space(4.0);
+            if diag.providers.is_empty() {
+                ui.label(
+                    RichText::new("Сводка ещё не собрана (нажмите обновить).")
+                        .size(10.0)
+                        .color(pal.muted),
+                );
+            } else {
+                let summary = diag
+                    .providers
+                    .iter()
+                    .map(|p| {
+                        if p.ok {
+                            format!("{}: {}", p.name, p.device_count)
+                        } else {
+                            format!("{}: err", p.name)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                ui.label(RichText::new(summary).size(10.0).color(pal.text));
+            }
+
+            if !diag.probes.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!("ИНТЕРФЕЙСЫ ({})", diag.probes.len()))
+                        .size(9.5)
+                        .strong()
+                        .color(pal.muted),
+                );
+                ui.add_space(2.0);
+                for probe in diag.probes.iter().take(24) {
+                    let ids = match (probe.vendor_id, probe.product_id) {
+                        (Some(v), Some(p)) => format!("{v:04X}:{p:04X}"),
+                        _ => probe.provider.clone(),
+                    };
+                    let up_info = match (probe.usage_page, probe.usage) {
+                        (Some(up), Some(u)) => format!(" UP:{up:04X}/U:{u:04X}"),
+                        (Some(up), None) => format!(" UP:{up:04X}"),
+                        _ => String::new(),
+                    };
+                    let outcome_color = match probe.outcome {
+                        ProbeOutcome::Matched => Color32::from_rgb(74, 222, 128),
+                        ProbeOutcome::Sleeping => Color32::from_rgb(250, 204, 21),
+                        ProbeOutcome::UnsupportedProtocol => Color32::from_rgb(251, 146, 60),
+                        ProbeOutcome::AccessDenied | ProbeOutcome::Skipped => pal.muted,
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("[{ids}{up_info}]"))
+                                .size(9.5)
+                                .monospace()
+                                .color(pal.muted),
+                        );
+                        ui.label(
+                            RichText::new(&probe.label)
+                                .size(10.0)
+                                .color(pal.text),
+                        );
+                        ui.label(
+                            RichText::new(format!("· {}", probe.outcome.label_ru()))
+                                .size(9.5)
+                                .color(outcome_color),
+                        );
+                    });
+                    if !probe.detail.is_empty() {
+                        ui.label(
+                            RichText::new(format!("  {}", probe.detail))
+                                .size(9.0)
+                                .color(pal.muted),
+                        );
+                    }
+                }
+            }
+        });
     }
 
     fn render_device_list(
         &mut self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,
+        style: LayoutStyle,
         cfg: &AppConfig,
         devices: &[DeviceBattery],
         wrap_scroll: bool,
@@ -889,11 +1359,9 @@ impl WattPeekApp {
                 ui.add_space(16.0);
                 if action_pill_button(
                     ui,
+                    style,
                     "Включить демо-режим",
-                    pal.btn_bg,
-                    pal.btn_hover,
-                    pal.border,
-                    pal.text,
+                    ButtonColors::neutral(pal),
                     None,
                 )
                 .clicked()
@@ -905,111 +1373,128 @@ impl WattPeekApp {
         }
 
         if wrap_scroll {
-            let scroll_height = (ui.available_height() - 24.0).max(120.0);
+            let scroll_height = (ui.available_height() - 28.0).max(120.0);
             egui::ScrollArea::vertical()
                 .max_height(scroll_height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    for dev in visible {
-                        self.render_device_card(ui, pal, cfg, dev);
-                        ui.add_space(10.0);
-                    }
+                    self.render_devices_in_layout(ui, pal, cfg, &visible);
                 });
         } else {
-            for dev in visible {
-                self.render_device_card(ui, pal, cfg, dev);
-                ui.add_space(10.0);
-            }
+            self.render_devices_in_layout(ui, pal, cfg, &visible);
         }
     }
 
-    fn render_device_card(
+    fn render_devices_in_layout(
         &mut self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,
         cfg: &AppConfig,
+        visible: &[&DeviceBattery],
+    ) {
+        let count = visible.len();
+        for (idx, dev) in visible.iter().enumerate() {
+            match cfg.layout {
+                UiLayout::Flyout => {
+                    self.render_device_flyout(ui, pal, cfg, dev);
+                    if idx + 1 < count {
+                        ui.add_space(4.0);
+                        let (sep_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            sep_rect,
+                            CornerRadius::ZERO,
+                            Color32::from_rgba_unmultiplied(
+                                pal.border.r(),
+                                pal.border.g(),
+                                pal.border.b(),
+                                135,
+                            ),
+                        );
+                        ui.add_space(4.0);
+                    }
+                }
+                UiLayout::Minimal => {
+                    self.render_device_minimal(ui, pal, cfg, dev);
+                    ui.add_space(14.0);
+                }
+                UiLayout::Compact => {
+                    self.render_device_compact(ui, pal, cfg, dev);
+                    ui.add_space(4.0);
+                }
+                UiLayout::Meter => {
+                    self.render_device_meter(ui, pal, cfg, dev);
+                    ui.add_space(8.0);
+                }
+                UiLayout::Studio => {
+                    self.render_device_studio(ui, pal, cfg, dev);
+                    ui.add_space(8.0);
+                }
+            }
+        }
+    }
+
+    fn render_device_name_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        dev: &DeviceBattery,
+        font_size: f32,
+        strong: bool,
+    ) {
+        let is_editing = self.editing_id.as_deref() == Some(dev.id.as_str());
+        if is_editing {
+            let resp = ui.text_edit_singleline(&mut self.editing_buf);
+            if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let dev_id = dev.id.clone();
+                let new_alias = self.editing_buf.trim().to_string();
+                self.editing_id = None;
+                self.client.update_config(|c| {
+                    if new_alias.is_empty() {
+                        c.aliases.remove(&dev_id);
+                    } else {
+                        c.aliases.insert(dev_id, new_alias);
+                    }
+                });
+            }
+        } else {
+            let mut rt = RichText::new(dev.display_name())
+                .size(font_size)
+                .color(pal.text);
+            if strong {
+                rt = rt.strong();
+            }
+            let name_resp = ui
+                .add(egui::Label::new(rt).truncate().sense(Sense::click()))
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Нажмите, чтобы задать своё имя");
+            if name_resp.clicked() {
+                self.editing_id = Some(dev.id.clone());
+                self.editing_buf = dev.display_name().to_string();
+            }
+        }
+    }
+
+    fn attach_device_context_menu(
+        &mut self,
+        resp: &egui::Response,
+        cfg: &AppConfig,
         dev: &DeviceBattery,
     ) {
-        let accent = level_color(dev.percent, dev.charging, pal.is_light);
-        let pct_text = match dev.percent {
-            Some(p) => format!("{p}%"),
-            None => "--%".into(),
-        };
-        let subtitle = build_device_subtitle(dev, cfg);
-
-        let card_resp = Frame::NONE
-            .fill(pal.card)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::symmetric(14, 12))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                    draw_category_icon(ui.painter(), icon_rect, dev.category, pal.text);
-
-                    ui.add_space(6.0);
-
-                    ui.vertical(|ui| {
-                        ui.set_width((ui.available_width() - 88.0).max(110.0));
-                        let is_editing = self.editing_id.as_deref() == Some(dev.id.as_str());
-                        if is_editing {
-                            let resp = ui.text_edit_singleline(&mut self.editing_buf);
-                            if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                let dev_id = dev.id.clone();
-                                let new_alias = self.editing_buf.trim().to_string();
-                                self.editing_id = None;
-                                self.client.update_config(|c| {
-                                    if new_alias.is_empty() {
-                                        c.aliases.remove(&dev_id);
-                                    } else {
-                                        c.aliases.insert(dev_id, new_alias);
-                                    }
-                                });
-                            }
-                        } else {
-                            let name_resp = ui
-                                .add(
-                                    egui::Label::new(
-                                        RichText::new(dev.display_name())
-                                            .size(14.5)
-                                            .strong()
-                                            .color(pal.text),
-                                    )
-                                    .sense(Sense::click()),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text("Нажмите, чтобы задать своё имя");
-                            if name_resp.clicked() {
-                                self.editing_id = Some(dev.id.clone());
-                                self.editing_buf = dev.display_name().to_string();
-                            }
-                        }
-
-                        ui.label(RichText::new(subtitle).size(11.0).color(pal.muted));
-                    });
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(pct_text).size(19.0).strong().color(accent));
-                    });
+        resp.context_menu(|ui| {
+            let is_tray_pinned = cfg.tray_device_id.as_deref() == Some(dev.id.as_str());
+            let pin_label = if is_tray_pinned {
+                "Автовыбор устройства в трее"
+            } else {
+                "Показывать в трее"
+            };
+            if ui.button(pin_label).clicked() {
+                let id = dev.id.clone();
+                self.client.update_config(|c| {
+                    c.tray_device_id = if is_tray_pinned { None } else { Some(id) };
                 });
-
-                ui.add_space(10.0);
-
-                let bar_w = ui.available_width();
-                let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 5.5), Sense::hover());
-                ui.painter()
-                    .rect_filled(bar_rect, CornerRadius::same(3), pal.bar_track);
-                if let Some(pct) = dev.percent {
-                    let fill_w = (bar_rect.width() * (pct.min(100) as f32 / 100.0)).max(6.0);
-                    let fill_rect =
-                        Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height()));
-                    ui.painter()
-                        .rect_filled(fill_rect, CornerRadius::same(3), accent);
-                }
-            })
-            .response;
-
-        card_resp.context_menu(|ui| {
+                ui.close_menu();
+            }
             if ui.button("Переименовать").clicked() {
                 self.editing_id = Some(dev.id.clone());
                 self.editing_buf = dev.display_name().to_string();
@@ -1025,33 +1510,422 @@ impl WattPeekApp {
         });
     }
 
+    /// Variant 1: Clean borderless Windows 11 flyout row.
+    fn render_device_flyout(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        cfg: &AppConfig,
+        dev: &DeviceBattery,
+    ) {
+        let accent = level_color(dev.percent, dev.charging, pal.is_light);
+        let pct_text = dev
+            .percent
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "--%".into());
+        let subtitle = build_device_subtitle(dev, cfg);
+
+        let resp = Frame::NONE
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(8, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                    draw_category_icon(ui.painter(), icon_rect, dev.category, pal.text);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width() - 68.0).max(110.0));
+                        self.render_device_name_field(ui, pal, dev, 14.0, true);
+                        ui.label(RichText::new(subtitle).size(10.5).color(pal.muted));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(pct_text).size(17.5).strong().color(accent));
+                    });
+                });
+                ui.add_space(7.0);
+                let (bar_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(bar_rect, CornerRadius::same(2), pal.bar_track);
+                if let Some(pct) = dev.percent {
+                    let fill_w = (bar_rect.width() * (pct.min(100) as f32 / 100.0)).max(4.0);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height())),
+                        CornerRadius::same(2),
+                        accent,
+                    );
+                }
+            })
+            .response;
+
+        if resp.hovered() {
+            ui.painter().rect_stroke(
+                resp.rect,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, pal.border),
+                egui::StrokeKind::Inside,
+            );
+        }
+        self.attach_device_context_menu(&resp, cfg, dev);
+    }
+
+    /// Variant 2: Pure typographic minimal layout with zero boxes.
+    fn render_device_minimal(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        cfg: &AppConfig,
+        dev: &DeviceBattery,
+    ) {
+        let accent = level_color(dev.percent, dev.charging, pal.is_light);
+        let pct_text = dev
+            .percent
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "--%".into());
+        let subtitle = build_device_subtitle(dev, cfg);
+
+        let resp = Frame::NONE
+            .inner_margin(Margin::symmetric(2, 2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot_rect.center(), 3.8, accent);
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width() - 78.0).max(110.0));
+                        self.render_device_name_field(ui, pal, dev, 15.0, false);
+                        ui.label(RichText::new(subtitle).size(10.5).color(pal.muted));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(pct_text).size(22.0).color(pal.text));
+                    });
+                });
+                ui.add_space(6.0);
+                let (bar_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.5), Sense::hover());
+                ui.painter()
+                    .rect_filled(bar_rect, CornerRadius::ZERO, pal.bar_track);
+                if let Some(pct) = dev.percent {
+                    let fill_w = (bar_rect.width() * (pct.min(100) as f32 / 100.0)).max(4.0);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(bar_rect.min, Vec2::new(fill_w, bar_rect.height())),
+                        CornerRadius::ZERO,
+                        accent,
+                    );
+                }
+            })
+            .response;
+
+        self.attach_device_context_menu(&resp, cfg, dev);
+    }
+
+    /// Variant 3: High-density single-row utility layout.
+    fn render_device_compact(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        cfg: &AppConfig,
+        dev: &DeviceBattery,
+    ) {
+        let accent = level_color(dev.percent, dev.charging, pal.is_light);
+        let pct_text = dev
+            .percent
+            .map(|p| format!("{p:>3}%"))
+            .unwrap_or_else(|| " --%".into());
+        let conn_short = match dev.connection {
+            ConnectionKind::UsbDongle => "2.4G",
+            ConnectionKind::BluetoothLE => "BLE",
+            ConnectionKind::Bluetooth => "BT",
+            ConnectionKind::WiredUsb => "USB",
+            ConnectionKind::Unknown => "SYS",
+        };
+
+        let resp = Frame::NONE
+            .fill(pal.card)
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .corner_radius(CornerRadius::same(5))
+            .inner_margin(Margin::symmetric(9, 7))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                    draw_category_icon(ui.painter(), icon_rect, dev.category, pal.text);
+                    ui.add_space(4.0);
+                    ui.scope(|ui| {
+                        ui.set_width((ui.available_width() - 138.0).max(80.0));
+                        self.render_device_name_field(ui, pal, dev, 12.5, true);
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(pct_text)
+                                .size(13.0)
+                                .monospace()
+                                .strong()
+                                .color(accent),
+                        );
+                        ui.add_space(6.0);
+                        let (bar_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(48.0, 5.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(bar_rect, CornerRadius::same(2), pal.bar_track);
+                        if let Some(pct) = dev.percent {
+                            let fill_w =
+                                (bar_rect.width() * (pct.min(100) as f32 / 100.0)).max(3.0);
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(
+                                    bar_rect.min,
+                                    Vec2::new(fill_w, bar_rect.height()),
+                                ),
+                                CornerRadius::same(2),
+                                accent,
+                            );
+                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(conn_short)
+                                .size(9.5)
+                                .monospace()
+                                .color(pal.muted),
+                        );
+                    });
+                });
+            })
+            .response;
+
+        self.attach_device_context_menu(&resp, cfg, dev);
+    }
+
+    /// Variant 4: Full-width horizontal level-meter strip.
+    fn render_device_meter(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        cfg: &AppConfig,
+        dev: &DeviceBattery,
+    ) {
+        let accent = level_color(dev.percent, dev.charging, pal.is_light);
+        let pct_text = dev
+            .percent
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "--%".into());
+        let subtitle = build_device_subtitle(dev, cfg);
+
+        let w = ui.available_width();
+        let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(w, 54.0), Sense::hover());
+        let bg = pal.card;
+        ui.painter()
+            .rect_filled(outer_rect, CornerRadius::same(10), bg);
+        if let Some(pct) = dev.percent {
+            let fill_w = (outer_rect.width() * (pct.min(100) as f32 / 100.0)).max(8.0);
+            let fill_rect =
+                Rect::from_min_size(outer_rect.min, Vec2::new(fill_w, outer_rect.height()));
+            let alpha = if pal.is_light { 42 } else { 38 };
+            ui.painter().rect_filled(
+                fill_rect,
+                CornerRadius::same(10),
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), alpha),
+            );
+            let stripe_rect = Rect::from_min_size(
+                Pos2::new(outer_rect.left(), outer_rect.bottom() - 3.0),
+                Vec2::new(fill_w, 3.0),
+            );
+            ui.painter()
+                .rect_filled(stripe_rect, CornerRadius::same(2), accent);
+        }
+
+        let inner_rect = outer_rect.shrink2(Vec2::new(12.0, 8.0));
+        let resp = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
+                ui.horizontal_centered(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                    draw_category_icon(ui.painter(), icon_rect, dev.category, pal.text);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width() - 68.0).max(100.0));
+                        self.render_device_name_field(ui, pal, dev, 14.0, true);
+                        ui.label(RichText::new(subtitle).size(10.5).color(pal.muted));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(pct_text).size(18.5).strong().color(accent));
+                    });
+                });
+            })
+            .response
+            .interact(Sense::click());
+
+        self.attach_device_context_menu(&resp, cfg, dev);
+    }
+
+    /// Variant 5: Hardware console style with circular arc gauge and 10-tick meter.
+    fn render_device_studio(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        cfg: &AppConfig,
+        dev: &DeviceBattery,
+    ) {
+        let accent = level_color(dev.percent, dev.charging, pal.is_light);
+        let pct_text = dev
+            .percent
+            .map(|p| format!("{p:02}%"))
+            .unwrap_or_else(|| "--%".into());
+        let subtitle = build_device_subtitle(dev, cfg).to_uppercase();
+
+        let resp = Frame::NONE
+            .fill(pal.card)
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    // Circular arc battery ring gauge
+                    let (ring_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                    let center = ring_rect.center();
+                    let r = 13.5_f32;
+                    let steps = 28;
+                    for i in 0..steps {
+                        let a0 = -std::f32::consts::FRAC_PI_2
+                            + (i as f32 / steps as f32) * std::f32::consts::TAU;
+                        let a1 = -std::f32::consts::FRAC_PI_2
+                            + ((i + 1) as f32 / steps as f32) * std::f32::consts::TAU;
+                        let p0 = Pos2::new(center.x + r * a0.cos(), center.y + r * a0.sin());
+                        let p1 = Pos2::new(center.x + r * a1.cos(), center.y + r * a1.sin());
+                        let active = dev
+                            .percent
+                            .map(|pct| (i as f32 / steps as f32) < (pct.min(100) as f32 / 100.0))
+                            .unwrap_or(false);
+                        ui.painter().line_segment(
+                            [p0, p1],
+                            Stroke::new(2.5_f32, if active { accent } else { pal.bar_track }),
+                        );
+                    }
+                    let icon_box = Rect::from_center_size(center, Vec2::splat(16.0));
+                    draw_category_icon(ui.painter(), icon_box, dev.category, pal.text);
+
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width() - 78.0).max(100.0));
+                        self.render_device_name_field(ui, pal, dev, 13.5, true);
+                        ui.label(
+                            RichText::new(subtitle)
+                                .size(9.0)
+                                .monospace()
+                                .color(pal.muted),
+                        );
+                    });
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(pct_text)
+                                .size(17.5)
+                                .monospace()
+                                .strong()
+                                .color(accent),
+                        );
+                    });
+                });
+
+                ui.add_space(7.0);
+                // 10-segment hardware LED scale
+                let total_w = ui.available_width();
+                let (seg_row, _) = ui.allocate_exact_size(Vec2::new(total_w, 4.0), Sense::hover());
+                let gap = 3.0_f32;
+                let seg_w = ((total_w - gap * 9.0) / 10.0).max(4.0);
+                let filled_segs = dev
+                    .percent
+                    .map(|p| ((p.min(100) as f32 / 10.0).ceil() as usize).min(10))
+                    .unwrap_or(0);
+                for s in 0..10 {
+                    let x = seg_row.left() + s as f32 * (seg_w + gap);
+                    let r = Rect::from_min_size(Pos2::new(x, seg_row.top()), Vec2::new(seg_w, 4.0));
+                    let col = if s < filled_segs {
+                        accent
+                    } else {
+                        pal.bar_track
+                    };
+                    ui.painter().rect_filled(r, CornerRadius::same(1), col);
+                }
+            })
+            .response;
+
+        self.attach_device_context_menu(&resp, cfg, dev);
+    }
+
     fn render_footer(
         &self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,
+        style: LayoutStyle,
         cfg: &AppConfig,
         devices: &[DeviceBattery],
     ) {
         let count = devices.iter().filter(|d| !d.hidden).count();
-        let os_label = if cfg!(target_os = "windows") {
-            "Windows"
-        } else {
-            "Ubuntu"
-        };
         let mode_tag = if cfg.dev_mode { " · DEV" } else { "" };
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("Устройств: {count}{mode_tag}"))
-                    .size(10.5)
-                    .color(pal.muted),
-            );
+            let mut count_rt = RichText::new(format!("Устройств: {count}{mode_tag}"))
+                .size(10.5)
+                .color(pal.muted);
+            if style.use_mono_labels {
+                count_rt = count_rt.monospace();
+            }
+            ui.label(count_rt);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(os_label).size(10.5).color(pal.muted));
+                ui.spacing_mut().item_spacing.x = 3.0;
+                for layout in UiLayout::ALL.into_iter().rev() {
+                    let selected = cfg.layout == layout;
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(19.0, 18.0), Sense::click());
+                    let bg = if selected {
+                        pal.primary
+                    } else if resp.hovered() {
+                        pal.btn_hover
+                    } else if style.transparent_idle_btn {
+                        Color32::TRANSPARENT
+                    } else {
+                        pal.btn_bg
+                    };
+                    let rad = CornerRadius::same(style.control_radius.min(6));
+                    if bg != Color32::TRANSPARENT {
+                        ui.painter().rect_filled(rect, rad, bg);
+                    }
+                    if style.show_btn_border && !selected {
+                        ui.painter().rect_stroke(
+                            rect,
+                            rad,
+                            Stroke::new(1.0_f32, pal.border),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        layout.short_num(),
+                        if style.use_mono_labels {
+                            egui::FontId::monospace(10.0)
+                        } else {
+                            egui::FontId::proportional(10.0)
+                        },
+                        if selected { Color32::WHITE } else { pal.muted },
+                    );
+                    if resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(layout.label_ru())
+                        .clicked()
+                    {
+                        self.client.update_config(|c| c.layout = layout);
+                    }
+                }
             });
         });
     }
 
-    fn render_close_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    fn render_close_modal(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        style: LayoutStyle,
+    ) {
         let screen = ctx.screen_rect();
         egui::Area::new(egui::Id::new("close_confirm_modal"))
             .order(egui::Order::Foreground)
@@ -1081,7 +1955,7 @@ impl WattPeekApp {
                     Frame::NONE
                         .fill(pal.card_hover)
                         .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(16))
+                        .corner_radius(CornerRadius::same(style.panel_radius.max(4)))
                         .inner_margin(Margin::symmetric(16, 16))
                         .show(ui, |ui| {
                             ui.vertical_centered(|ui| {
@@ -1103,11 +1977,9 @@ impl WattPeekApp {
                                     let w = cols[0].available_width();
                                     if action_pill_button(
                                         &mut cols[0],
+                                        style,
                                         "Свернуть в трей",
-                                        pal.primary,
-                                        pal.primary_hover,
-                                        pal.primary,
-                                        Color32::WHITE,
+                                        ButtonColors::primary(pal),
                                         Some(w),
                                     )
                                     .clicked()
@@ -1120,11 +1992,14 @@ impl WattPeekApp {
                                     let w2 = cols[1].available_width();
                                     if action_pill_button(
                                         &mut cols[1],
+                                        style,
                                         "Завершить",
-                                        Color32::from_rgb(74, 34, 44),
-                                        Color32::from_rgb(98, 42, 54),
-                                        Color32::from_rgb(168, 68, 86),
-                                        Color32::from_rgb(253, 164, 175),
+                                        ButtonColors {
+                                            bg: Color32::from_rgb(74, 34, 44),
+                                            hover: Color32::from_rgb(98, 42, 54),
+                                            border: Color32::from_rgb(168, 68, 86),
+                                            fg: Color32::from_rgb(253, 164, 175),
+                                        },
                                         Some(w2),
                                     )
                                     .clicked()

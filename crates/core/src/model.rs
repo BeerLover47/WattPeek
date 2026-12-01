@@ -261,3 +261,57 @@ pub struct NotificationEvent {
     pub threshold: u8,
     pub is_critical: bool,
 }
+
+/// Outcome of probing a single hardware interface or wireless endpoint.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeOutcome {
+    Matched,
+    Sleeping,
+    AccessDenied,
+    UnsupportedProtocol,
+    #[default]
+    Skipped,
+}
+
+impl ProbeOutcome {
+    pub fn label_ru(self) -> &'static str {
+        match self {
+            Self::Matched => "поддерживается",
+            Self::Sleeping => "спит / оффлайн",
+            Self::AccessDenied => "занято ОС",
+            Self::UnsupportedProtocol => "нет протокола",
+            Self::Skipped => "пропущено",
+        }
+    }
+}
+
+/// Diagnostic entry for a detected USB/HID/Bluetooth/XInput endpoint.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProbeEntry {
+    pub provider: String,
+    pub label: String,
+    pub vendor_id: Option<u16>,
+    pub product_id: Option<u16>,
+    pub usage_page: Option<u16>,
+    pub usage: Option<u16>,
+    pub outcome: ProbeOutcome,
+    pub detail: String,
+}
+
+/// Execution summary for one provider poll pass.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProviderStatus {
+    pub name: String,
+    pub ok: bool,
+    pub device_count: usize,
+    pub error: Option<String>,
+}
+
+/// Combined diagnostic snapshot for Developer Mode UI and issue reporting.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiagnosticSnapshot {
+    pub providers: Vec<ProviderStatus>,
+    pub probes: Vec<ProbeEntry>,
+    pub updated_at_epoch: u64,
+}

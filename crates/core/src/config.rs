@@ -49,6 +49,48 @@ impl UiTheme {
     }
 }
 
+/// Selectable HUD interface layout presets.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UiLayout {
+    #[default]
+    Flyout,
+    Minimal,
+    Compact,
+    Meter,
+    Studio,
+}
+
+impl UiLayout {
+    pub const ALL: [UiLayout; 5] = [
+        UiLayout::Flyout,
+        UiLayout::Minimal,
+        UiLayout::Compact,
+        UiLayout::Meter,
+        UiLayout::Studio,
+    ];
+
+    pub fn short_num(self) -> &'static str {
+        match self {
+            Self::Flyout => "1",
+            Self::Minimal => "2",
+            Self::Compact => "3",
+            Self::Meter => "4",
+            Self::Studio => "5",
+        }
+    }
+
+    pub fn label_ru(self) -> &'static str {
+        match self {
+            Self::Flyout => "1 · Системный",
+            Self::Minimal => "2 · Минимал",
+            Self::Compact => "3 · Компакт",
+            Self::Meter => "4 · Шкала",
+            Self::Studio => "5 · Студия",
+        }
+    }
+}
+
 /// Persistent user configuration for WattPeek.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -60,9 +102,12 @@ pub struct AppConfig {
     pub demo_mode: bool,
     pub dev_mode: bool,
     pub theme: UiTheme,
+    pub layout: UiLayout,
     pub show_device_names: bool,
     pub show_telemetry: bool,
     pub fast_polling: bool,
+    pub tray_show_percent: bool,
+    pub tray_device_id: Option<String>,
     pub aliases: HashMap<String, String>,
     pub hidden_devices: HashSet<String>,
 }
@@ -77,9 +122,12 @@ impl Default for AppConfig {
             demo_mode: false,
             dev_mode: false,
             theme: UiTheme::Graphite,
+            layout: UiLayout::Flyout,
             show_device_names: false,
             show_telemetry: false,
             fast_polling: false,
+            tray_show_percent: false,
+            tray_device_id: None,
             aliases: HashMap::new(),
             hidden_devices: HashSet::new(),
         }

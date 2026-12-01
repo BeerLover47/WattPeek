@@ -1,7 +1,6 @@
-use battmon_core::{
-    ChargingState, ConnectionKind, DeviceBattery, DeviceCategory,
-};
+use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory};
 use hidapi::{DeviceInfo, HidDevice};
+use std::collections::HashMap;
 
 const USAGE_PAGE_GENERIC_DEVICE: u16 = 0x0006;
 const USAGE_PAGE_POWER_DEVICE: u16 = 0x0084;
@@ -9,12 +8,14 @@ const USAGE_PAGE_BATTERY_SYSTEM: u16 = 0x0085;
 
 const USAGE_GENERIC_BATTERY_STRENGTH: u16 = 0x0020;
 const USAGE_BATTERY_CHARGING: u16 = 0x0044;
-const USAGE_BATTERY_DISCHARGING: u16 = 0x0045;
 const USAGE_BATTERY_ABS_SOC: u16 = 0x0065;
 const USAGE_BATTERY_REL_SOC: u16 = 0x0066;
 const USAGE_BATTERY_REMAINING_CAP: u16 = 0x0068;
 
-/// Location of a battery percentage or charging bit inside a HID Feature report.
+const HID_MAIN_TAG_INPUT: u8 = 0x08;
+const HID_MAIN_TAG_FEATURE: u8 = 0x0B;
+
+/// Location of a battery percentage or charging bit inside a HID report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HidBatteryField {
     pub report_id: u8,
@@ -24,6 +25,7 @@ pub struct HidBatteryField {
     pub logical_max: i32,
 }
 
+/// Extracted HID report field layout for battery level and optional charging state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HidBatteryLayout {
     pub level: HidBatteryField,
@@ -58,15 +60,28 @@ fn read_signed(data: &[u8]) -> i32 {
     }
 }
 
-/// Parses a standard USB HID Report Descriptor and finds a Feature report exposing battery charge.
-pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
+fn is_battery_level_usage(usage_page: u16, usage: u16) -> bool {
+    ((usage_page == USAGE_PAGE_BATTERY_SYSTEM || usage_page == USAGE_PAGE_POWER_DEVICE)
+        && matches!(
+            usage,
+            USAGE_BATTERY_REL_SOC | USAGE_BATTERY_ABS_SOC | USAGE_BATTERY_REMAINING_CAP
+        ))
+        || (usage_page == USAGE_PAGE_GENERIC_DEVICE && usage == USAGE_GENERIC_BATTERY_STRENGTH)
+}
+
+fn is_charging_usage(usage_page: u16, usage: u16) -> bool {
+    (usage_page == USAGE_PAGE_BATTERY_SYSTEM || usage_page == USAGE_PAGE_POWER_DEVICE)
+        && usage == USAGE_BATTERY_CHARGING
+}
+
+/// Shared HID Report Descriptor parser parameterized by Main item tag (`0x0B` Feature or `0x08` Input).
+fn find_battery_layout(desc: &[u8], target_tag: u8) -> Option<HidBatteryLayout> {
     let mut stack: Vec<GlobalState> = Vec::new();
     let mut global = GlobalState::default();
     let mut local_usages: Vec<(u16, u16)> = Vec::new();
     let mut usage_min: Option<(u16, u16)> = None;
     let mut usage_max: Option<(u16, u16)> = None;
-    let mut feature_offsets: std::collections::HashMap<u8, usize> =
-        std::collections::HashMap::new();
+    let mut offsets: HashMap<u8, usize> = HashMap::new();
 
     let mut level_field: Option<HidBatteryField> = None;
     let mut charging_field: Option<HidBatteryField> = None;
@@ -76,7 +91,6 @@ pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
         let prefix = desc[i];
         i += 1;
         if prefix == 0xFE {
-            // Long item
             if i + 1 >= desc.len() {
                 break;
             }
@@ -102,14 +116,13 @@ pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
         let tag = (prefix >> 4) & 0x0F;
 
         match item_type {
-            // Main
+            // Main item
             0 => {
-                let is_feature = tag == 0x0B;
                 let flags = read_unsigned(payload);
                 let is_const = (flags & 0x01) != 0;
 
-                if is_feature {
-                    let offset = feature_offsets.entry(global.report_id).or_insert(0);
+                if tag == target_tag {
+                    let offset = offsets.entry(global.report_id).or_insert(0);
                     if !is_const && global.report_size > 0 && global.report_count > 0 {
                         let expanded_usages: Vec<(u16, u16)> =
                             if let (Some(u_min), Some(u_max)) = (usage_min, usage_max) {
@@ -129,43 +142,17 @@ pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
                                 .or_else(|| expanded_usages.last().copied());
 
                             if let Some((up, u)) = usage {
-                                let is_level = ((up == USAGE_PAGE_BATTERY_SYSTEM
-                                    || up == USAGE_PAGE_POWER_DEVICE)
-                                    && matches!(
-                                        u,
-                                        USAGE_BATTERY_REL_SOC
-                                            | USAGE_BATTERY_ABS_SOC
-                                            | USAGE_BATTERY_REMAINING_CAP
-                                    ))
-                                    || (up == USAGE_PAGE_GENERIC_DEVICE
-                                        && u == USAGE_GENERIC_BATTERY_STRENGTH);
-
-                                if is_level && level_field.is_none() {
-                                    level_field = Some(HidBatteryField {
-                                        report_id: global.report_id,
-                                        bit_offset: bit_off,
-                                        bit_size: global.report_size,
-                                        logical_min: global.logical_min,
-                                        logical_max: global.logical_max,
-                                    });
-                                } else if (up == USAGE_PAGE_BATTERY_SYSTEM
-                                    || up == USAGE_PAGE_POWER_DEVICE)
-                                    && u == USAGE_BATTERY_CHARGING
-                                    && charging_field.is_none()
-                                {
-                                    charging_field = Some(HidBatteryField {
-                                        report_id: global.report_id,
-                                        bit_offset: bit_off,
-                                        bit_size: global.report_size,
-                                        logical_min: global.logical_min,
-                                        logical_max: global.logical_max,
-                                    });
-                                } else if (up == USAGE_PAGE_BATTERY_SYSTEM
-                                    || up == USAGE_PAGE_POWER_DEVICE)
-                                    && u == USAGE_BATTERY_DISCHARGING
-                                    && charging_field.is_none()
-                                {
-                                    // Keep charging detection simple; discharging bit is handled if needed.
+                                let field = HidBatteryField {
+                                    report_id: global.report_id,
+                                    bit_offset: bit_off,
+                                    bit_size: global.report_size,
+                                    logical_min: global.logical_min,
+                                    logical_max: global.logical_max,
+                                };
+                                if is_battery_level_usage(up, u) && level_field.is_none() {
+                                    level_field = Some(field);
+                                } else if is_charging_usage(up, u) && charging_field.is_none() {
+                                    charging_field = Some(field);
                                 }
                             }
                         }
@@ -177,7 +164,7 @@ pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
                 usage_min = None;
                 usage_max = None;
             }
-            // Global
+            // Global item
             1 => match tag {
                 0x00 => global.usage_page = read_unsigned(payload) as u16,
                 0x01 => global.logical_min = read_signed(payload),
@@ -193,7 +180,7 @@ pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
                 }
                 _ => {}
             },
-            // Local
+            // Local item
             2 => {
                 let raw = read_unsigned(payload);
                 let (up, u) = if len == 4 {
@@ -216,6 +203,16 @@ pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
         level,
         charging: charging_field,
     })
+}
+
+/// Parses a standard USB HID Report Descriptor and finds a Feature report exposing battery charge.
+pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
+    find_battery_layout(desc, HID_MAIN_TAG_FEATURE)
+}
+
+/// Parses a standard USB HID Report Descriptor and finds an Input report exposing battery charge.
+pub fn find_battery_input_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
+    find_battery_layout(desc, HID_MAIN_TAG_INPUT)
 }
 
 /// Extracts an unsigned integer bit-field from a HID payload (excluding leading Report ID byte).
@@ -260,32 +257,11 @@ pub fn normalize_battery_value(raw: u32, field: &HidBatteryField) -> u8 {
         .clamp(0.0, 100.0) as u8
 }
 
-/// Queries a generic HID device for a standard Battery System / Power Device Feature report.
-pub fn try_poll_generic_hid_battery(
-    dev: &HidDevice,
-    info: &DeviceInfo,
-    category: DeviceCategory,
-    now: u64,
-) -> Option<DeviceBattery> {
-    let mut desc = [0u8; 4096];
-    let desc_len = dev.get_report_descriptor(&mut desc).ok()?;
-    let layout = find_battery_feature_layout(&desc[..desc_len])?;
-
-    let mut report = [0u8; 64];
-    report[0] = layout.level.report_id;
-    let len = dev.get_feature_report(&mut report).ok()?;
-    if len <= 1 {
-        return None;
-    }
-
-    // hidapi includes Report ID in report[0] when report_id != 0 (and strips/keeps 0 depending on OS);
-    // check payload starting at index 1 when report_id != 0 or report[0] == report_id.
-    let payload = if layout.level.report_id != 0 || report[0] == 0 {
-        &report[1..len]
-    } else {
-        &report[..len]
-    };
-
+/// Extracts `(percent, charging)` from a HID payload (with Report ID already stripped).
+pub fn extract_battery_from_payload(
+    payload: &[u8],
+    layout: &HidBatteryLayout,
+) -> Option<(u8, ChargingState)> {
     let raw_pct = extract_bits(payload, layout.level.bit_offset, layout.level.bit_size)?;
     let percent = normalize_battery_value(raw_pct, &layout.level);
 
@@ -303,33 +279,97 @@ pub fn try_poll_generic_hid_battery(
         })
         .unwrap_or(ChargingState::Unknown);
 
-    let raw_name = info
-        .product_string()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    Some((percent, charging))
+}
 
-    let serial = info
-        .serial_number()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("{:04x}:{:04x}", info.vendor_id(), info.product_id()));
+fn slice_control_report_payload(buf: &[u8], report_id: u8) -> Option<&[u8]> {
+    if buf.is_empty() {
+        return None;
+    }
+    if report_id != 0 {
+        if buf.len() > 1 && buf[0] == report_id {
+            Some(&buf[1..])
+        } else {
+            None
+        }
+    } else if buf[0] == 0 && buf.len() > 1 {
+        Some(&buf[1..])
+    } else {
+        Some(buf)
+    }
+}
 
-    Some(DeviceBattery {
-        id: format!("hid:{serial}"),
-        name: category.label_ru().into(),
-        raw_name,
-        alias: None,
+fn poll_feature_battery(dev: &HidDevice, layout: &HidBatteryLayout) -> Option<(u8, ChargingState)> {
+    let mut report = [0u8; 128];
+    report[0] = layout.level.report_id;
+    let len = dev.get_feature_report(&mut report).ok()?;
+    let payload = slice_control_report_payload(&report[..len], layout.level.report_id)?;
+    extract_battery_from_payload(payload, layout)
+}
+
+fn poll_input_battery(dev: &HidDevice, layout: &HidBatteryLayout) -> Option<(u8, ChargingState)> {
+    let target_id = layout.level.report_id;
+
+    // Drain up to a few queued input reports in case unrelated report IDs arrive first.
+    for _ in 0..6 {
+        let mut buf = [0u8; 128];
+        let Ok(n) = dev.read_timeout(&mut buf, 80) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        let payload = if target_id == 0 {
+            &buf[..n]
+        } else if n > 1 && buf[0] == target_id {
+            &buf[1..n]
+        } else {
+            continue;
+        };
+        if let Some(parsed) = extract_battery_from_payload(payload, layout) {
+            return Some(parsed);
+        }
+    }
+
+    // Fallback to HID GET_INPUT_REPORT over control endpoint when idle (supported on Linux/macOS).
+    let mut rep = [0u8; 128];
+    rep[0] = target_id;
+    let len = crate::try_get_input_report(dev, &mut rep)?;
+    let payload = slice_control_report_payload(&rep[..len], target_id)?;
+    extract_battery_from_payload(payload, layout)
+}
+
+/// Queries a generic HID device for a standard Battery System / Power Device Feature or Input report.
+pub fn try_poll_generic_hid_battery(
+    dev: &HidDevice,
+    info: &DeviceInfo,
+    category: DeviceCategory,
+    now: u64,
+) -> Option<DeviceBattery> {
+    let mut desc = [0u8; 4096];
+    let desc_len = dev.get_report_descriptor(&mut desc).ok()?;
+    let desc = &desc[..desc_len];
+
+    let reading = find_battery_feature_layout(desc)
+        .and_then(|layout| poll_feature_battery(dev, &layout))
+        .or_else(|| {
+            find_battery_input_layout(desc).and_then(|layout| poll_input_battery(dev, &layout))
+        })?;
+
+    let (percent, charging) = reading;
+    let serial = crate::device_serial_or_vid_pid(info);
+
+    Some(crate::build_hid_device(
+        format!("hid:{serial}"),
+        crate::clean_product_name(info),
         category,
-        connection: ConnectionKind::UsbDongle,
-        percent: Some(percent),
-        sub_batteries: Vec::new(),
+        ConnectionKind::UsbDongle,
+        percent,
         charging,
-        voltage_mv: None,
-        source: "hid-battery".into(),
-        updated_at_epoch: now,
-        estimated_hours_left: None,
-        hidden: false,
-    })
+        None,
+        "hid-battery",
+        now,
+    ))
 }
 
 #[cfg(test)]
@@ -357,22 +397,24 @@ mod tests {
             0xB1, 0x02, // Feature (Data, Var, Abs)
         ];
 
+        assert!(find_battery_input_layout(desc).is_none());
         let layout = find_battery_feature_layout(desc).expect("battery layout should be found");
         assert_eq!(layout.level.report_id, 5);
         assert_eq!(layout.level.bit_offset, 0);
         assert_eq!(layout.level.bit_size, 8);
         assert_eq!(layout.level.logical_max, 100);
 
-        let charging = layout.charging.expect("charging field should be found");
+        let charging = layout
+            .charging
+            .as_ref()
+            .expect("charging field should be found");
         assert_eq!(charging.bit_offset, 8);
         assert_eq!(charging.bit_size, 1);
 
         let payload = [68u8, 0x01];
-        let raw_pct = extract_bits(&payload, layout.level.bit_offset, layout.level.bit_size).unwrap();
-        assert_eq!(normalize_battery_value(raw_pct, &layout.level), 68);
         assert_eq!(
-            extract_bits(&payload, charging.bit_offset, charging.bit_size),
-            Some(1)
+            extract_battery_from_payload(&payload, &layout),
+            Some((68, ChargingState::Charging))
         );
     }
 
@@ -391,5 +433,46 @@ mod tests {
         let layout = find_battery_feature_layout(desc).unwrap();
         assert_eq!(layout.level.logical_max, 255);
         assert_eq!(normalize_battery_value(128, &layout.level), 50);
+    }
+
+    #[test]
+    fn parses_input_report_battery_layout_and_extracts() {
+        // Simulates a HID Input report (tag 0x08 -> prefix 0x81) after a constant header byte,
+        // using Power Device (0x84) / Battery System (0x85) and Report ID 0x09.
+        let desc: &[u8] = &[
+            0x05, 0x85, // Usage Page (Battery System)
+            0x85, 0x09, // Report ID (9)
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x01, // Report Count (1)
+            0x81, 0x01, // Input (Const) -> 8 bits padding
+            0x09, 0x66, // Usage (RelativeStateOfCharge)
+            0x15, 0x00, // Logical Min (0)
+            0x25, 0x64, // Logical Max (100)
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x01, // Report Count (1)
+            0x81, 0x02, // Input (Data, Var, Abs)
+            0x05, 0x84, // Usage Page (Power Device)
+            0x09, 0x44, // Usage (Charging)
+            0x25, 0x01, // Logical Max (1)
+            0x75, 0x01, // Report Size (1)
+            0x95, 0x01, // Report Count (1)
+            0x81, 0x02, // Input (Data, Var, Abs)
+        ];
+
+        assert!(find_battery_feature_layout(desc).is_none());
+        let layout = find_battery_input_layout(desc).expect("input layout should be found");
+        assert_eq!(layout.level.report_id, 9);
+        assert_eq!(layout.level.bit_offset, 8);
+        assert_eq!(layout.level.bit_size, 8);
+        let chg = layout.charging.as_ref().expect("charging bit expected");
+        assert_eq!(chg.bit_offset, 16);
+        assert_eq!(chg.bit_size, 1);
+
+        let report = [0x09u8, 0x00, 77, 0x00];
+        let payload = slice_control_report_payload(&report, 0x09).unwrap();
+        assert_eq!(
+            extract_battery_from_payload(payload, &layout),
+            Some((77, ChargingState::Discharging))
+        );
     }
 }

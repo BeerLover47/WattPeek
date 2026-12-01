@@ -7,16 +7,30 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LOGITECH_VENDOR_ID: u16 = 0x046D;
 pub const HIDPP_USAGE_PAGE: u16 = 0xFF00;
+pub const HIDPP_USAGE_PAGE_BOLT: u16 = 0xFF43;
 pub const HIDPP_REPORT_SHORT: u8 = 0x10;
 pub const HIDPP_REPORT_LONG: u8 = 0x11;
 pub const HIDPP_SOFTWARE_ID: u8 = 0x0A;
+pub const HIDPP_SHORT_LEN: usize = 7;
 pub const HIDPP_LONG_LEN: usize = 20;
+
+const HIDPP10_SUB_GET_REGISTER: u8 = 0x81;
+const HIDPP10_ERR_MSG: u8 = 0x8F;
+pub const HIDPP10_REG_BATTERY_STATUS: u8 = 0x07;
+pub const HIDPP10_REG_BATTERY_MILEAGE: u8 = 0x0D;
 
 const FEATURE_IROOT: u16 = 0x0000;
 const FEATURE_DEVICE_NAME: u16 = 0x0005;
 const FEATURE_BATTERY_STATUS: u16 = 0x1000;
 const FEATURE_BATTERY_VOLTAGE: u16 = 0x1001;
 const FEATURE_UNIFIED_BATTERY: u16 = 0x1004;
+
+/// Diagnostics-aware result of polling a single Logitech HID++ collection.
+#[derive(Debug, Default)]
+pub struct LogitechPollOutcome {
+    pub devices: Vec<DeviceBattery>,
+    pub sleeping_slots: Vec<u8>,
+}
 
 /// Builds a 20-byte HID++ 2.0 `IRoot::GetFeature(feature_id)` request packet.
 pub fn build_get_feature_request(device_idx: u8, feature_id: u16) -> [u8; HIDPP_LONG_LEN] {
@@ -49,13 +63,44 @@ pub fn build_feature_request(
     pkt
 }
 
+/// Builds a 7-byte HID++ 1.0 `GET_REGISTER` short (`0x10`) request packet.
+pub fn build_hidpp10_get_register(device_idx: u8, register: u8) -> [u8; HIDPP_SHORT_LEN] {
+    [
+        HIDPP_REPORT_SHORT,
+        device_idx,
+        HIDPP10_SUB_GET_REGISTER,
+        register,
+        0x00,
+        0x00,
+        0x00,
+    ]
+}
+
 /// Returns true if a HID++ response represents a protocol or offline-device error.
 pub fn is_hidpp_error(buf: &[u8]) -> bool {
     if buf.len() < 4 {
         return true;
     }
     // HID++ 2.0 error (feature index 0xFF) or HID++ 1.0 error (sub-id 0x8F)
-    buf[2] == 0xFF || (buf[0] == HIDPP_REPORT_SHORT && buf[2] == 0x8F)
+    buf[2] == 0xFF || (buf[0] == HIDPP_REPORT_SHORT && buf[2] == HIDPP10_ERR_MSG)
+}
+
+fn hidpp_error_code(buf: &[u8]) -> Option<u8> {
+    if buf.len() >= 6 && is_hidpp_error(buf) {
+        Some(buf[5])
+    } else {
+        None
+    }
+}
+
+fn is_sleeping_error_code(code: u8) -> bool {
+    // 0x04 ConnectFail, 0x05 Inactive (HID++ 2.0), 0x09 ResourceError (sleeping/offline)
+    matches!(code, 0x04 | 0x05 | 0x09)
+}
+
+fn is_empty_slot_error_code(code: u8) -> bool {
+    // 0x08 UnknownDevice
+    code == 0x08
 }
 
 /// Parses `IRoot::GetFeature` response returning `Some(feature_index)` when supported (`!= 0`).
@@ -73,10 +118,10 @@ pub fn parse_get_feature_response(buf: &[u8]) -> Option<u8> {
 
 /// Parses `x1004 Unified Battery::GetStatus` response -> `(percent, charging_state)`.
 pub fn parse_unified_battery_0x1004(buf: &[u8]) -> Option<(u8, ChargingState)> {
-    if buf.len() < 7 || is_hidpp_error(buf) {
+    if buf.len() < 7 || is_hidpp_error(buf) || buf[4] > 100 {
         return None;
     }
-    let soc = buf[4].min(100);
+    let soc = buf[4];
     let charging = match buf[6] {
         0 => ChargingState::Discharging,
         1 | 2 => ChargingState::Charging,
@@ -88,10 +133,10 @@ pub fn parse_unified_battery_0x1004(buf: &[u8]) -> Option<(u8, ChargingState)> {
 
 /// Parses `x1000 Battery Level Status::GetBatteryLevelStatus` -> `(percent, charging_state)`.
 pub fn parse_battery_status_0x1000(buf: &[u8]) -> Option<(u8, ChargingState)> {
-    if buf.len() < 7 || is_hidpp_error(buf) {
+    if buf.len() < 7 || is_hidpp_error(buf) || buf[4] > 100 {
         return None;
     }
-    let level = buf[4].min(100);
+    let level = buf[4];
     let charging = match buf[6] {
         0 => ChargingState::Discharging,
         1 | 2 | 4 => ChargingState::Charging,
@@ -107,6 +152,9 @@ pub fn parse_battery_voltage_0x1001(buf: &[u8]) -> Option<(u8, u16, ChargingStat
         return None;
     }
     let mv = u16::from_be_bytes([buf[4], buf[5]]);
+    if !(2000..=5000).contains(&mv) {
+        return None;
+    }
     let flags = buf[6];
     let charging = if (flags & 0x80) != 0 {
         match flags & 0x07 {
@@ -118,6 +166,68 @@ pub fn parse_battery_voltage_0x1001(buf: &[u8]) -> Option<(u8, u16, ChargingStat
     };
     let pct = estimate_lipo_percent_from_mv(mv);
     Some((pct, mv, charging))
+}
+
+/// Parses HID++ 1.0 short `0x10` register `0x07` (Battery Status) -> `(percent, charging_state)`.
+pub fn parse_hidpp10_battery_status_0x07(buf: &[u8]) -> Option<(u8, ChargingState)> {
+    if buf.len() < 7
+        || is_hidpp_error(buf)
+        || buf[0] != HIDPP_REPORT_SHORT
+        || buf[2] != HIDPP10_SUB_GET_REGISTER
+        || buf[3] != HIDPP10_REG_BATTERY_STATUS
+    {
+        return None;
+    }
+    let charging = match buf[5] {
+        0x00 => ChargingState::Discharging,
+        0x20 | 0x21 | 0x24 => ChargingState::Charging,
+        0x22 | 0x23 => ChargingState::Full,
+        _ => ChargingState::Unknown,
+    };
+    let base_pct = match buf[4] {
+        1 => 5,
+        2 => 15,
+        3 => 20,
+        4 => 35,
+        5 => 50,
+        6 => 75,
+        7 => {
+            if charging == ChargingState::Full {
+                100
+            } else {
+                90
+            }
+        }
+        _ => return None, // 0 = unknown/offline, >7 = invalid
+    };
+    Some((base_pct, charging))
+}
+
+/// Parses HID++ 1.0 short `0x10` register `0x0D` (Battery Mileage) -> `(percent, charging_state)`.
+pub fn parse_hidpp10_battery_mileage_0x0d(buf: &[u8]) -> Option<(u8, ChargingState)> {
+    if buf.len() < 7
+        || is_hidpp_error(buf)
+        || buf[0] != HIDPP_REPORT_SHORT
+        || buf[2] != HIDPP10_SUB_GET_REGISTER
+        || buf[3] != HIDPP10_REG_BATTERY_MILEAGE
+    {
+        return None;
+    }
+    let pct = buf[4];
+    if pct > 100 {
+        return None;
+    }
+    let charging = match buf[6] >> 6 {
+        0 => ChargingState::Discharging,
+        1 => ChargingState::Charging,
+        2 => ChargingState::Full,
+        _ => return None, // 3 = invalid / unavailable
+    };
+    // Offline / sleeping slots often respond with all-zero parameter bytes.
+    if pct == 0 && buf[5] == 0 && buf[6] == 0 {
+        return None;
+    }
+    Some((pct, charging))
 }
 
 /// Piecewise linear Li-ion/LiPo discharge approximation for single-cell wireless peripherals.
@@ -159,18 +269,40 @@ pub fn map_hidpp_device_type(dev_type: u8, name: &str) -> DeviceCategory {
     }
 }
 
-fn exchange_hidpp(dev: &HidDevice, req: &[u8; HIDPP_LONG_LEN]) -> Option<[u8; 32]> {
-    if dev.write(req).ok()? == 0 {
+/// Returns true if this HID collection allows 20-byte `0x11` long HID++ 2.0 packets.
+/// On Windows, `0xFF00` separates 7-byte short (`usage == 0x0001`) and 20-byte long (`usage == 0x0002`),
+/// whereas `0xFF43` (Bolt), `usage == 0`, and Linux `hidraw` accept `0x11`.
+pub fn supports_hidpp20_long(usage_page: u16, usage: u16) -> bool {
+    cfg!(target_os = "linux")
+        || usage_page == 0
+        || usage_page == HIDPP_USAGE_PAGE_BOLT
+        || usage == 0
+        || usage == 0x0002
+}
+
+/// Returns true if this HID collection allows 7-byte `0x10` short HID++ 1.0 packets.
+pub fn supports_hidpp10_short(usage_page: u16, usage: u16) -> bool {
+    cfg!(target_os = "linux")
+        || usage_page == 0
+        || (usage_page == HIDPP_USAGE_PAGE && (usage == 0 || usage == 0x0001))
+}
+
+fn exchange_hidpp_packet(dev: &HidDevice, req: &[u8]) -> Option<[u8; 32]> {
+    if req.len() < 4 || dev.write(req).is_err() {
         return None;
     }
+    let is_long = req[0] == HIDPP_REPORT_LONG;
     let expected_idx = req[1];
-    let expected_feat = req[2];
-    let expected_sw = req[3] & 0x0F;
+    let expected_feat_or_sub = req[2];
+    let expected_sw_or_reg = if is_long { req[3] & 0x0F } else { req[3] };
 
     // Drain a few packets in case unrelated mouse/keyboard events arrive first.
     for _ in 0..8 {
         let mut buf = [0u8; 32];
         let n = dev.read_timeout(&mut buf, 180).ok()?;
+        if n == 0 {
+            break;
+        }
         if n < 7 {
             continue;
         }
@@ -181,9 +313,26 @@ fn exchange_hidpp(dev: &HidDevice, req: &[u8; HIDPP_LONG_LEN]) -> Option<[u8; 32
         if buf[1] != expected_idx {
             continue;
         }
-        // Match normal response or HID++ 2.0 error referencing our request.
-        let is_match = (buf[2] == expected_feat && (buf[3] & 0x0F) == expected_sw)
-            || (buf[2] == 0xFF && buf[3] == expected_feat && (buf[4] & 0x0F) == expected_sw);
+
+        let is_match = if is_long {
+            // Normal HID++ 2.0 reply, HID++ 2.0 error (0xFF), or HID++ 1.0 error (0x8F)
+            (buf[2] == expected_feat_or_sub && (buf[3] & 0x0F) == expected_sw_or_reg)
+                || (buf[2] == 0xFF
+                    && buf[3] == expected_feat_or_sub
+                    && (buf[4] & 0x0F) == expected_sw_or_reg)
+                || (report_id == HIDPP_REPORT_SHORT
+                    && buf[2] == HIDPP10_ERR_MSG
+                    && buf[3] == expected_feat_or_sub
+                    && (buf[4] & 0x0F) == expected_sw_or_reg)
+        } else {
+            // Normal HID++ 1.0 GET_REGISTER reply or HID++ 1.0 error (0x8F)
+            report_id == HIDPP_REPORT_SHORT
+                && ((buf[2] == expected_feat_or_sub && buf[3] == expected_sw_or_reg)
+                    || (buf[2] == HIDPP10_ERR_MSG
+                        && buf[3] == expected_feat_or_sub
+                        && buf[4] == expected_sw_or_reg))
+        };
+
         if is_match {
             return Some(buf);
         }
@@ -191,15 +340,37 @@ fn exchange_hidpp(dev: &HidDevice, req: &[u8; HIDPP_LONG_LEN]) -> Option<[u8; 32
     None
 }
 
-fn query_feature_idx(dev: &HidDevice, device_idx: u8, feature_id: u16) -> Option<u8> {
+enum FeatureLookup {
+    Index(u8),
+    Unsupported,
+    Sleeping,
+    EmptySlot,
+    ProtocolError,
+}
+
+fn lookup_feature_idx(dev: &HidDevice, device_idx: u8, feature_id: u16) -> FeatureLookup {
     let req = build_get_feature_request(device_idx, feature_id);
-    let resp = exchange_hidpp(dev, &req)?;
-    parse_get_feature_response(&resp)
+    let Some(resp) = exchange_hidpp_packet(dev, &req) else {
+        return FeatureLookup::ProtocolError;
+    };
+    if let Some(err_code) = hidpp_error_code(&resp) {
+        if is_empty_slot_error_code(err_code) {
+            return FeatureLookup::EmptySlot;
+        }
+        if is_sleeping_error_code(err_code) {
+            return FeatureLookup::Sleeping;
+        }
+        return FeatureLookup::ProtocolError;
+    }
+    match parse_get_feature_response(&resp) {
+        Some(idx) => FeatureLookup::Index(idx),
+        None => FeatureLookup::Unsupported,
+    }
 }
 
 fn query_device_name(dev: &HidDevice, device_idx: u8, feat_idx: u8) -> Option<String> {
     let count_req = build_feature_request(device_idx, feat_idx, 0, [0, 0, 0]);
-    let count_resp = exchange_hidpp(dev, &count_req)?;
+    let count_resp = exchange_hidpp_packet(dev, &count_req)?;
     if is_hidpp_error(&count_resp) {
         return None;
     }
@@ -212,7 +383,7 @@ fn query_device_name(dev: &HidDevice, device_idx: u8, feat_idx: u8) -> Option<St
     while name_bytes.len() < total_len {
         let offset = name_bytes.len() as u8;
         let chunk_req = build_feature_request(device_idx, feat_idx, 1, [offset, 0, 0]);
-        let Some(chunk_resp) = exchange_hidpp(dev, &chunk_req) else {
+        let Some(chunk_resp) = exchange_hidpp_packet(dev, &chunk_req) else {
             break;
         };
         if is_hidpp_error(&chunk_resp) {
@@ -237,41 +408,124 @@ fn query_device_name(dev: &HidDevice, device_idx: u8, feat_idx: u8) -> Option<St
     }
 }
 
-fn query_slot(
-    dev: &HidDevice,
+enum SlotProbe {
+    Online(DeviceBattery),
+    Sleeping,
+    EmptyOrUnsupported,
+}
+
+struct SlotContext<'a> {
+    dev: &'a HidDevice,
     device_idx: u8,
-    fallback_name: &str,
+    fallback_name: &'a str,
     pid: u16,
     is_receiver: bool,
     now: u64,
-) -> Option<DeviceBattery> {
-    // Check Unified Battery (0x1004), Battery Status (0x1000), or Battery Voltage (0x1001).
-    let (percent, voltage_mv, charging) =
-        if let Some(idx) = query_feature_idx(dev, device_idx, FEATURE_UNIFIED_BATTERY) {
-            let resp = exchange_hidpp(dev, &build_feature_request(device_idx, idx, 1, [0, 0, 0]))?;
-            let (pct, chg) = parse_unified_battery_0x1004(&resp)?;
-            (pct, None, chg)
-        } else if let Some(idx) = query_feature_idx(dev, device_idx, FEATURE_BATTERY_STATUS) {
-            let resp = exchange_hidpp(dev, &build_feature_request(device_idx, idx, 0, [0, 0, 0]))?;
-            let (pct, chg) = parse_battery_status_0x1000(&resp)?;
-            (pct, None, chg)
+}
+
+fn build_hidpp_device(
+    ctx: &SlotContext<'_>,
+    raw_name: Option<String>,
+    category: DeviceCategory,
+    percent: u8,
+    charging: ChargingState,
+    voltage_mv: Option<u16>,
+) -> DeviceBattery {
+    crate::build_hid_device(
+        format!("hidpp:{:04x}:{:02x}", ctx.pid, ctx.device_idx),
+        raw_name,
+        category,
+        if ctx.is_receiver {
+            ConnectionKind::UsbDongle
         } else {
-            let idx = query_feature_idx(dev, device_idx, FEATURE_BATTERY_VOLTAGE)?;
-            let resp = exchange_hidpp(dev, &build_feature_request(device_idx, idx, 0, [0, 0, 0]))?;
-            let (pct, mv, chg) = parse_battery_voltage_0x1001(&resp)?;
-            (pct, Some(mv), chg)
-        };
+            ConnectionKind::WiredUsb
+        },
+        percent,
+        charging,
+        voltage_mv,
+        "hid++",
+        ctx.now,
+    )
+}
 
-    let mut raw_name = Some(fallback_name.to_string());
-    let mut category = DeviceBattery::infer_category_from_name(fallback_name);
+fn query_hidpp20_slot(ctx: &SlotContext<'_>) -> SlotProbe {
+    let dev = ctx.dev;
+    let device_idx = ctx.device_idx;
+    let battery_reading = match lookup_feature_idx(dev, device_idx, FEATURE_UNIFIED_BATTERY) {
+        FeatureLookup::Index(idx) => {
+            let Some(resp) =
+                exchange_hidpp_packet(dev, &build_feature_request(device_idx, idx, 1, [0, 0, 0]))
+            else {
+                return SlotProbe::Sleeping;
+            };
+            if hidpp_error_code(&resp).is_some_and(is_sleeping_error_code) {
+                return SlotProbe::Sleeping;
+            }
+            let Some((pct, chg)) = parse_unified_battery_0x1004(&resp) else {
+                return SlotProbe::EmptyOrUnsupported;
+            };
+            (pct, None, chg)
+        }
+        FeatureLookup::EmptySlot => return SlotProbe::EmptyOrUnsupported,
+        FeatureLookup::Sleeping => return SlotProbe::Sleeping,
+        FeatureLookup::ProtocolError => return SlotProbe::EmptyOrUnsupported,
+        FeatureLookup::Unsupported => {
+            match lookup_feature_idx(dev, device_idx, FEATURE_BATTERY_STATUS) {
+                FeatureLookup::Index(idx) => {
+                    let Some(resp) = exchange_hidpp_packet(
+                        dev,
+                        &build_feature_request(device_idx, idx, 0, [0, 0, 0]),
+                    ) else {
+                        return SlotProbe::Sleeping;
+                    };
+                    if hidpp_error_code(&resp).is_some_and(is_sleeping_error_code) {
+                        return SlotProbe::Sleeping;
+                    }
+                    let Some((pct, chg)) = parse_battery_status_0x1000(&resp) else {
+                        return SlotProbe::EmptyOrUnsupported;
+                    };
+                    (pct, None, chg)
+                }
+                FeatureLookup::EmptySlot => return SlotProbe::EmptyOrUnsupported,
+                FeatureLookup::Sleeping => return SlotProbe::Sleeping,
+                FeatureLookup::ProtocolError => return SlotProbe::EmptyOrUnsupported,
+                FeatureLookup::Unsupported => {
+                    match lookup_feature_idx(dev, device_idx, FEATURE_BATTERY_VOLTAGE) {
+                        FeatureLookup::Index(idx) => {
+                            let Some(resp) = exchange_hidpp_packet(
+                                dev,
+                                &build_feature_request(device_idx, idx, 0, [0, 0, 0]),
+                            ) else {
+                                return SlotProbe::Sleeping;
+                            };
+                            if hidpp_error_code(&resp).is_some_and(is_sleeping_error_code) {
+                                return SlotProbe::Sleeping;
+                            }
+                            let Some((pct, mv, chg)) = parse_battery_voltage_0x1001(&resp) else {
+                                return SlotProbe::EmptyOrUnsupported;
+                            };
+                            (pct, Some(mv), chg)
+                        }
+                        FeatureLookup::Sleeping => return SlotProbe::Sleeping,
+                        _ => return SlotProbe::EmptyOrUnsupported,
+                    }
+                }
+            }
+        }
+    };
 
-    if let Some(name_idx) = query_feature_idx(dev, device_idx, FEATURE_DEVICE_NAME) {
+    let (percent, voltage_mv, charging) = battery_reading;
+    let mut raw_name = Some(ctx.fallback_name.to_string());
+    let mut category = DeviceBattery::infer_category_from_name(ctx.fallback_name);
+
+    if let FeatureLookup::Index(name_idx) = lookup_feature_idx(dev, device_idx, FEATURE_DEVICE_NAME)
+    {
         if let Some(resolved) = query_device_name(dev, device_idx, name_idx) {
             category = DeviceBattery::infer_category_from_name(&resolved);
             raw_name = Some(resolved);
         }
         if let Some(type_resp) =
-            exchange_hidpp(dev, &build_feature_request(device_idx, name_idx, 2, [0, 0, 0]))
+            exchange_hidpp_packet(dev, &build_feature_request(device_idx, name_idx, 2, [0, 0, 0]))
         {
             if !is_hidpp_error(&type_resp) {
                 category = map_hidpp_device_type(
@@ -282,26 +536,148 @@ fn query_slot(
         }
     }
 
-    Some(DeviceBattery {
-        id: format!("hidpp:{pid:04x}:{device_idx:02x}"),
-        name: category.label_ru().into(),
+    SlotProbe::Online(build_hidpp_device(
+        ctx,
         raw_name,
-        alias: None,
         category,
-        connection: if is_receiver {
-            ConnectionKind::UsbDongle
-        } else {
-            ConnectionKind::WiredUsb
-        },
-        percent: Some(percent),
-        sub_batteries: Vec::new(),
+        percent,
         charging,
         voltage_mv,
-        source: "hid++".into(),
-        updated_at_epoch: now,
-        estimated_hours_left: None,
-        hidden: false,
-    })
+    ))
+}
+
+fn query_hidpp10_slot(ctx: &SlotContext<'_>) -> SlotProbe {
+    let mileage_req = build_hidpp10_get_register(ctx.device_idx, HIDPP10_REG_BATTERY_MILEAGE);
+    if let Some(resp) = exchange_hidpp_packet(ctx.dev, &mileage_req) {
+        if let Some(err_code) = hidpp_error_code(&resp) {
+            if is_empty_slot_error_code(err_code) {
+                return SlotProbe::EmptyOrUnsupported;
+            }
+            if is_sleeping_error_code(err_code) {
+                return SlotProbe::Sleeping;
+            }
+        } else if let Some((pct, chg)) = parse_hidpp10_battery_mileage_0x0d(&resp) {
+            let category = DeviceBattery::infer_category_from_name(ctx.fallback_name);
+            return SlotProbe::Online(build_hidpp_device(
+                ctx,
+                Some(ctx.fallback_name.to_string()),
+                category,
+                pct,
+                chg,
+                None,
+            ));
+        }
+    }
+
+    let status_req = build_hidpp10_get_register(ctx.device_idx, HIDPP10_REG_BATTERY_STATUS);
+    if let Some(resp) = exchange_hidpp_packet(ctx.dev, &status_req) {
+        if let Some(err_code) = hidpp_error_code(&resp) {
+            if is_empty_slot_error_code(err_code) {
+                return SlotProbe::EmptyOrUnsupported;
+            }
+            if is_sleeping_error_code(err_code) {
+                return SlotProbe::Sleeping;
+            }
+        } else if let Some((pct, chg)) = parse_hidpp10_battery_status_0x07(&resp) {
+            let category = DeviceBattery::infer_category_from_name(ctx.fallback_name);
+            return SlotProbe::Online(build_hidpp_device(
+                ctx,
+                Some(ctx.fallback_name.to_string()),
+                category,
+                pct,
+                chg,
+                None,
+            ));
+        }
+    }
+
+    SlotProbe::EmptyOrUnsupported
+}
+
+fn query_slot_with_fallback(ctx: &SlotContext<'_>, allow_long: bool, allow_short: bool) -> SlotProbe {
+    if allow_long {
+        match query_hidpp20_slot(ctx) {
+            SlotProbe::Online(dev_bat) => return SlotProbe::Online(dev_bat),
+            SlotProbe::Sleeping => return SlotProbe::Sleeping,
+            SlotProbe::EmptyOrUnsupported => {}
+        }
+    }
+    if allow_short {
+        return query_hidpp10_slot(ctx);
+    }
+    SlotProbe::EmptyOrUnsupported
+}
+
+/// Returns true if `info` is a Logitech vendor HID++ collection (`0xFF00`, `0xFF43`, or `0`).
+pub fn is_hidpp_collection(usage_page: u16) -> bool {
+    usage_page == 0 || usage_page == HIDPP_USAGE_PAGE || usage_page == HIDPP_USAGE_PAGE_BOLT
+}
+
+/// Queries a Logitech HID++ collection while tracking already-resolved device IDs and sleeping slots.
+pub fn poll_logitech_device_with_diagnostics(
+    dev: &HidDevice,
+    info: &hidapi::DeviceInfo,
+    seen_device_ids: &mut HashSet<String>,
+    now: u64,
+) -> LogitechPollOutcome {
+    let mut outcome = LogitechPollOutcome::default();
+    let usage_page = info.usage_page();
+    if !is_hidpp_collection(usage_page) {
+        return outcome;
+    }
+
+    let allow_long = supports_hidpp20_long(usage_page, info.usage());
+    let allow_short = supports_hidpp10_short(usage_page, info.usage()) || allow_long;
+
+    let fallback_name = crate::clean_product_name(info)
+        .unwrap_or_else(|| format!("Logitech Device ({:04x})", info.product_id()));
+    let pid = info.product_id();
+
+    let direct_id = format!("hidpp:{pid:04x}:ff");
+    if !seen_device_ids.contains(&direct_id) {
+        let ctx = SlotContext {
+            dev,
+            device_idx: 0xFF,
+            fallback_name: &fallback_name,
+            pid,
+            is_receiver: false,
+            now,
+        };
+        match query_slot_with_fallback(&ctx, allow_long, allow_short) {
+            SlotProbe::Online(direct) => {
+                seen_device_ids.insert(direct.id.clone());
+                outcome.devices.push(direct);
+                return outcome;
+            }
+            SlotProbe::Sleeping => outcome.sleeping_slots.push(0xFF),
+            SlotProbe::EmptyOrUnsupported => {}
+        }
+    }
+
+    for slot in 1u8..=6 {
+        let slot_id = format!("hidpp:{pid:04x}:{slot:02x}");
+        if seen_device_ids.contains(&slot_id) {
+            continue;
+        }
+        let ctx = SlotContext {
+            dev,
+            device_idx: slot,
+            fallback_name: &fallback_name,
+            pid,
+            is_receiver: true,
+            now,
+        };
+        match query_slot_with_fallback(&ctx, allow_long, allow_short) {
+            SlotProbe::Online(paired) => {
+                seen_device_ids.insert(paired.id.clone());
+                outcome.devices.push(paired);
+            }
+            SlotProbe::Sleeping => outcome.sleeping_slots.push(slot),
+            SlotProbe::EmptyOrUnsupported => {}
+        }
+    }
+
+    outcome
 }
 
 /// Queries a Logitech HID++ device (direct `0xFF` or paired receiver slots `1..=6`).
@@ -310,29 +686,8 @@ pub fn poll_logitech_device(
     info: &hidapi::DeviceInfo,
     now: u64,
 ) -> Vec<DeviceBattery> {
-    let usage_page = info.usage_page();
-    if usage_page != 0 && usage_page != HIDPP_USAGE_PAGE {
-        return Vec::new();
-    }
-
-    let fallback_name = info
-        .product_string()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("Logitech Device ({:04x})", info.product_id()));
-    let pid = info.product_id();
-
-    if let Some(direct) = query_slot(dev, 0xFF, &fallback_name, pid, false, now) {
-        return vec![direct];
-    }
-
-    let mut out = Vec::new();
-    for slot in 1u8..=6 {
-        if let Some(paired) = query_slot(dev, slot, &fallback_name, pid, true, now) {
-            out.push(paired);
-        }
-    }
-    out
+    let mut seen = HashSet::new();
+    poll_logitech_device_with_diagnostics(dev, info, &mut seen, now).devices
 }
 
 /// Scans all connected Logitech HID++ interfaces (direct + Unifying/Bolt/Lightspeed slots 1..=6).
@@ -345,13 +700,18 @@ pub fn poll_logitech_devices() -> Result<Vec<DeviceBattery>, ProviderError> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
+    let mut infos: Vec<_> = api
+        .device_list()
+        .filter(|i| i.vendor_id() == LOGITECH_VENDOR_ID && is_hidpp_collection(i.usage_page()))
+        .collect();
+    // Poll long HID++ 2.0 collections before short-only (usage == 0x0001) collections.
+    infos.sort_by_key(|i| !supports_hidpp20_long(i.usage_page(), i.usage()));
+
     let mut seen_paths = HashSet::new();
+    let mut seen_ids = HashSet::new();
     let mut results = Vec::new();
 
-    for info in api.device_list() {
-        if info.vendor_id() != LOGITECH_VENDOR_ID {
-            continue;
-        }
+    for info in infos {
         let path_key = info.path().to_string_lossy().into_owned();
         if !seen_paths.insert(path_key) {
             continue;
@@ -359,7 +719,9 @@ pub fn poll_logitech_devices() -> Result<Vec<DeviceBattery>, ProviderError> {
         let Ok(dev) = info.open_device(&api) else {
             continue;
         };
-        results.extend(poll_logitech_device(&dev, info, now));
+        results.extend(
+            poll_logitech_device_with_diagnostics(&dev, info, &mut seen_ids, now).devices,
+        );
     }
 
     Ok(results)
@@ -415,6 +777,9 @@ mod tests {
             parse_unified_battery_0x1004(&resp),
             Some((100, ChargingState::Full))
         );
+
+        resp[4] = 0xFF; // invalid/offline
+        assert_eq!(parse_unified_battery_0x1004(&resp), None);
     }
 
     #[test]
@@ -441,5 +806,81 @@ mod tests {
         assert_eq!(parsed_mv, 3980);
         assert_eq!(pct, 75);
         assert_eq!(chg, ChargingState::Discharging);
+
+        resp[4] = 0;
+        resp[5] = 0; // offline 0 mV
+        assert_eq!(parse_battery_voltage_0x1001(&resp), None);
+    }
+
+    #[test]
+    fn builds_and_parses_hidpp10_0x07_battery_status() {
+        let req = build_hidpp10_get_register(0x02, HIDPP10_REG_BATTERY_STATUS);
+        assert_eq!(req, [0x10, 0x02, 0x81, 0x07, 0x00, 0x00, 0x00]);
+
+        let good = [0x10, 0x02, 0x81, 0x07, 0x05, 0x00, 0x00];
+        assert_eq!(
+            parse_hidpp10_battery_status_0x07(&good),
+            Some((50, ChargingState::Discharging))
+        );
+
+        let charging = [0x10, 0x02, 0x81, 0x07, 0x03, 0x21, 0x00];
+        assert_eq!(
+            parse_hidpp10_battery_status_0x07(&charging),
+            Some((20, ChargingState::Charging))
+        );
+
+        let full = [0x10, 0x02, 0x81, 0x07, 0x07, 0x22, 0x00];
+        assert_eq!(
+            parse_hidpp10_battery_status_0x07(&full),
+            Some((100, ChargingState::Full))
+        );
+
+        // Offline / sleeping unknown level 0 or error 0x8F
+        let unknown = [0x10, 0x02, 0x81, 0x07, 0x00, 0x00, 0x00];
+        assert_eq!(parse_hidpp10_battery_status_0x07(&unknown), None);
+
+        let err_offline = [0x10, 0x02, 0x8F, 0x81, 0x07, 0x09, 0x00];
+        assert_eq!(parse_hidpp10_battery_status_0x07(&err_offline), None);
+    }
+
+    #[test]
+    fn parses_hidpp10_0x0d_battery_mileage_and_filters_offline() {
+        let req = build_hidpp10_get_register(0x01, HIDPP10_REG_BATTERY_MILEAGE);
+        assert_eq!(req, [0x10, 0x01, 0x81, 0x0D, 0x00, 0x00, 0x00]);
+
+        let discharging = [0x10, 0x01, 0x81, 0x0D, 64, 0x10, 0x00];
+        assert_eq!(
+            parse_hidpp10_battery_mileage_0x0d(&discharging),
+            Some((64, ChargingState::Discharging))
+        );
+
+        let charging = [0x10, 0x01, 0x81, 0x0D, 88, 0x00, 0x40];
+        assert_eq!(
+            parse_hidpp10_battery_mileage_0x0d(&charging),
+            Some((88, ChargingState::Charging))
+        );
+
+        let full = [0x10, 0x01, 0x81, 0x0D, 100, 0x00, 0x80];
+        assert_eq!(
+            parse_hidpp10_battery_mileage_0x0d(&full),
+            Some((100, ChargingState::Full))
+        );
+
+        let zeroed_offline = [0x10, 0x01, 0x81, 0x0D, 0, 0, 0];
+        assert_eq!(parse_hidpp10_battery_mileage_0x0d(&zeroed_offline), None);
+
+        let invalid_pct = [0x10, 0x01, 0x81, 0x0D, 0xFF, 0, 0];
+        assert_eq!(parse_hidpp10_battery_mileage_0x0d(&invalid_pct), None);
+    }
+
+    #[test]
+    fn enforces_hidpp_collection_separation_rules() {
+        assert!(supports_hidpp20_long(0xFF00, 0x0002));
+        assert!(supports_hidpp20_long(0xFF00, 0x0000));
+        assert!(supports_hidpp20_long(0xFF43, 0x0202));
+        assert!(supports_hidpp10_short(0xFF00, 0x0001));
+        if cfg!(not(target_os = "linux")) {
+            assert!(!supports_hidpp20_long(0xFF00, 0x0001));
+        }
     }
 }

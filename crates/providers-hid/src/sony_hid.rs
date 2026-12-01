@@ -1,3 +1,4 @@
+use crate::VendorPollStatus;
 use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory};
 use hidapi::{DeviceInfo, HidDevice};
 
@@ -9,6 +10,13 @@ const PID_DUALSENSE_EDGE: u16 = 0x0DF2;
 
 pub fn is_sony_controller(vid: u16, pid: u16) -> bool {
     vid == SONY_VENDOR_ID && matches!(pid, PID_DS4_V1 | PID_DS4_V2 | PID_DUALSENSE | PID_DUALSENSE_EDGE)
+}
+
+/// Returns true if the HID collection is a gamepad/joystick (`usage_page == 0x01 && usage in {0x04, 0x05}`)
+/// or has unknown usage metadata (`usage_page == 0`).
+pub fn is_sony_gamepad_collection(info: &DeviceInfo) -> bool {
+    let up = info.usage_page();
+    up == 0 || (up == 0x01 && matches!(info.usage(), 0x04 | 0x05))
 }
 
 /// Parses DualSense USB (report ID 0x01, len 64) or Bluetooth (report ID 0x31, len 78) battery byte.
@@ -61,59 +69,95 @@ pub fn parse_ds4_input(buf: &[u8]) -> Option<(u8, ChargingState)> {
     Some((percent, charging))
 }
 
-pub fn try_poll_sony_controller(
-    dev: &HidDevice,
-    info: &DeviceInfo,
-    now: u64,
-) -> Option<DeviceBattery> {
-    let pid = info.product_id();
-    if !is_sony_controller(info.vendor_id(), pid) {
-        return None;
-    }
-
-    let mut buf = [0u8; 80];
-    let n = dev.read_timeout(&mut buf, 120).ok()?;
-    let slice = &buf[..n];
-
+fn parse_sony_report(pid: u16, slice: &[u8]) -> Option<(u8, ChargingState, ConnectionKind)> {
     let (percent, charging) = if matches!(pid, PID_DUALSENSE | PID_DUALSENSE_EDGE) {
         parse_dualsense_input(slice)?
     } else {
         parse_ds4_input(slice)?
     };
-
     let connection = if slice.first() == Some(&0x01) {
         ConnectionKind::WiredUsb
     } else {
         ConnectionKind::Bluetooth
     };
+    Some((percent, charging, connection))
+}
 
-    let raw_name = info
-        .product_string()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+fn read_sony_report(dev: &HidDevice, pid: u16) -> Option<(u8, ChargingState, ConnectionKind)> {
+    for _ in 0..4 {
+        let mut buf = [0u8; 80];
+        let Ok(n) = dev.read_timeout(&mut buf, 120) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        if let Some(parsed) = parse_sony_report(pid, &buf[..n]) {
+            return Some(parsed);
+        }
+    }
 
-    let serial = info
-        .serial_number()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("{:04x}:{pid:04x}", info.vendor_id()));
+    // Fallback to GET_INPUT_REPORT if the controller is idle and read_timeout timed out.
+    let candidate_ids: &[u8] = if matches!(pid, PID_DUALSENSE | PID_DUALSENSE_EDGE) {
+        &[0x01, 0x31]
+    } else {
+        &[0x01, 0x11]
+    };
 
-    Some(DeviceBattery {
-        id: format!("sony:{serial}"),
-        name: DeviceCategory::Gamepad.label_ru().into(),
-        raw_name,
-        alias: None,
-        category: DeviceCategory::Gamepad,
+    for &report_id in candidate_ids {
+        let mut buf = [0u8; 80];
+        buf[0] = report_id;
+        if let Some(n) = crate::try_get_input_report(dev, &mut buf) {
+            if n > 0 {
+                if let Some(parsed) = parse_sony_report(pid, &buf[..n]) {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// Polls a Sony PlayStation controller with diagnostic status distinguishing skipped vs sleeping collections.
+pub fn poll_sony_controller_with_status(
+    dev: &HidDevice,
+    info: &DeviceInfo,
+    now: u64,
+) -> VendorPollStatus {
+    let pid = info.product_id();
+    if !is_sony_controller(info.vendor_id(), pid) || !is_sony_gamepad_collection(info) {
+        return VendorPollStatus::NotApplicable;
+    }
+
+    let Some((percent, charging, connection)) = read_sony_report(dev, pid) else {
+        return VendorPollStatus::Sleeping("No input report received (idle or sleeping)".into());
+    };
+
+    let serial = crate::device_serial_or_vid_pid(info);
+    VendorPollStatus::Matched(vec![crate::build_hid_device(
+        format!("sony:{serial}"),
+        crate::clean_product_name(info),
+        DeviceCategory::Gamepad,
         connection,
-        percent: Some(percent),
-        sub_batteries: Vec::new(),
+        percent,
         charging,
-        voltage_mv: None,
-        source: "hid-sony".into(),
-        updated_at_epoch: now,
-        estimated_hours_left: None,
-        hidden: false,
-    })
+        None,
+        "hid-sony",
+        now,
+    )])
+}
+
+/// Polls a Sony PlayStation controller if the collection exposes gamepad input reports.
+pub fn try_poll_sony_controller(
+    dev: &HidDevice,
+    info: &DeviceInfo,
+    now: u64,
+) -> Option<DeviceBattery> {
+    match poll_sony_controller_with_status(dev, info, now) {
+        VendorPollStatus::Matched(mut devs) => devs.pop(),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

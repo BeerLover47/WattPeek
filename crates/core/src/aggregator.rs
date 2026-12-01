@@ -34,10 +34,12 @@ impl DeviceAggregator {
 
     /// Assigns source priority so direct HID/sysfs hardware telemetry wins over generic OS reports.
     fn source_priority(source: &str) -> u8 {
+        if source.starts_with("hid") {
+            return 50;
+        }
         match source {
-            "hid++" | "hid-battery" | "hid-sony" | "hid" => 50,
             "sysfs" => 45,
-            "ble-gatt" => 40,
+            "win-xinput" | "ble-gatt" => 40,
             "upower" | "win-pnp" => 30,
             "bluez" => 20,
             _ => 10,

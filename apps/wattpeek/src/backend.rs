@@ -1,14 +1,16 @@
 use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto};
 use battmon_core::{
-    AppConfig, BatteryProvider, DeviceAggregator, DeviceBattery, MockProvider, NotificationEvent,
+    AppConfig, BatteryProvider, DeviceAggregator, DeviceBattery, DiagnosticSnapshot, MockProvider,
+    NotificationEvent, ProbeEntry, ProviderStatus,
 };
 use battmon_providers_hid::HidBatteryProvider;
 use battmon_providers_linux::{BluezProvider, SysfsPowerProvider, UPowerProvider};
-use battmon_providers_windows::{WindowsBleGattProvider, WindowsPnpProvider};
+use battmon_providers_windows::{WindowsBleGattProvider, WindowsPnpProvider, WindowsXInputProvider};
 use notify_rust::{Notification, Urgency};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, Notify};
@@ -19,6 +21,7 @@ pub struct DaemonBackend {
     config: RwLock<AppConfig>,
     aggregator: Mutex<DeviceAggregator>,
     devices: RwLock<Vec<DeviceBattery>>,
+    diagnostics: RwLock<DiagnosticSnapshot>,
     hud_child: Mutex<Option<Child>>,
     ipc_port: Mutex<u16>,
     wake_poll: Notify,
@@ -31,6 +34,7 @@ pub struct DaemonBackend {
     bluez: BluezProvider,
     win_pnp: WindowsPnpProvider,
     win_ble: WindowsBleGattProvider,
+    win_xinput: WindowsXInputProvider,
 }
 
 impl DaemonBackend {
@@ -53,6 +57,7 @@ impl DaemonBackend {
             config: RwLock::new(config),
             aggregator: Mutex::new(DeviceAggregator::new()),
             devices: RwLock::new(Vec::new()),
+            diagnostics: RwLock::new(DiagnosticSnapshot::default()),
             hud_child: Mutex::new(None),
             ipc_port: Mutex::new(0),
             wake_poll: Notify::new(),
@@ -65,6 +70,7 @@ impl DaemonBackend {
             bluez: BluezProvider::new(),
             win_pnp: WindowsPnpProvider::new(),
             win_ble: WindowsBleGattProvider::new(),
+            win_xinput: WindowsXInputProvider::new(),
         })
     }
 
@@ -73,6 +79,7 @@ impl DaemonBackend {
             devices: self.devices.read().map(|g| g.clone()).unwrap_or_default(),
             config: self.config_snapshot(),
             autostart_enabled: crate::autostart::is_enabled(),
+            diagnostics: self.diagnostics.read().map(|g| g.clone()).unwrap_or_default(),
         }
     }
 
@@ -101,7 +108,6 @@ impl DaemonBackend {
         self.wake_poll.notify_one();
     }
 
-    #[cfg(target_os = "linux")]
     pub async fn wait_tray_wake(&self) {
         self.tray_wake.notified().await;
     }
@@ -172,37 +178,83 @@ impl DaemonBackend {
         std::process::exit(0);
     }
 
-    async fn collect_provider(provider: &dyn BatteryProvider) -> Vec<DeviceBattery> {
-        match provider.poll_devices().await {
-            Ok(devs) => devs,
+    async fn collect_provider(
+        provider: &dyn BatteryProvider,
+    ) -> (Vec<DeviceBattery>, Vec<ProbeEntry>, ProviderStatus) {
+        match provider.poll_with_diagnostics().await {
+            Ok(outcome) => {
+                let status = ProviderStatus {
+                    name: provider.name().into(),
+                    ok: true,
+                    device_count: outcome.devices.len(),
+                    error: None,
+                };
+                (outcome.devices, outcome.probes, status)
+            }
             Err(err) => {
                 debug!("Provider {} skipped: {err}", provider.name());
-                Vec::new()
+                let status = ProviderStatus {
+                    name: provider.name().into(),
+                    ok: false,
+                    device_count: 0,
+                    error: Some(err.to_string()),
+                };
+                (Vec::new(), Vec::new(), status)
             }
         }
     }
 
     pub async fn refresh_once(&self) -> SnapshotDto {
-        let cfg = self.config_snapshot();
+        self.refresh_once_with_mode(false).await
+    }
 
-        let raw = if cfg.demo_mode {
-            Self::collect_provider(&self.mock).await
+    pub async fn refresh_real_once(&self) -> SnapshotDto {
+        self.refresh_once_with_mode(true).await
+    }
+
+    async fn refresh_once_with_mode(&self, force_real: bool) -> SnapshotDto {
+        let cfg = self.config_snapshot();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let mut diag = DiagnosticSnapshot {
+            providers: Vec::new(),
+            probes: Vec::new(),
+            updated_at_epoch: now,
+        };
+
+        let raw = if cfg.demo_mode && !force_real {
+            let (devs, probes, status) = Self::collect_provider(&self.mock).await;
+            diag.providers.push(status);
+            diag.probes.extend(probes);
+            devs
         } else {
-            let (hid_devs, upower_devs, sysfs_devs, bluez_devs, pnp_devs, ble_devs) = tokio::join!(
+            let (hid_res, upower_res, sysfs_res, bluez_res, pnp_res, ble_res, xinput_res) = tokio::join!(
                 Self::collect_provider(&self.hid),
                 Self::collect_provider(&self.upower),
                 Self::collect_provider(&self.sysfs),
                 Self::collect_provider(&self.bluez),
                 Self::collect_provider(&self.win_pnp),
                 Self::collect_provider(&self.win_ble),
+                Self::collect_provider(&self.win_xinput),
             );
             let mut combined = Vec::new();
-            combined.extend(hid_devs);
-            combined.extend(upower_devs);
-            combined.extend(sysfs_devs);
-            combined.extend(bluez_devs);
-            combined.extend(pnp_devs);
-            combined.extend(ble_devs);
+            let mut add_res = |(devs, probes, status): (Vec<DeviceBattery>, Vec<ProbeEntry>, ProviderStatus), include_status: bool| {
+                combined.extend(devs);
+                if include_status {
+                    diag.probes.extend(probes);
+                    diag.providers.push(status);
+                }
+            };
+            add_res(hid_res, true);
+            add_res(upower_res, cfg!(target_os = "linux"));
+            add_res(sysfs_res, cfg!(target_os = "linux"));
+            add_res(bluez_res, cfg!(target_os = "linux"));
+            add_res(pnp_res, cfg!(target_os = "windows"));
+            add_res(ble_res, cfg!(target_os = "windows"));
+            add_res(xinput_res, cfg!(target_os = "windows"));
             combined
         };
 
@@ -214,6 +266,9 @@ impl DaemonBackend {
         if let Ok(mut guard) = self.devices.write() {
             *guard = devices.clone();
         }
+        if let Ok(mut guard) = self.diagnostics.write() {
+            *guard = diag.clone();
+        }
 
         for alert in alerts {
             Self::dispatch_notification(&alert);
@@ -223,8 +278,9 @@ impl DaemonBackend {
             devices,
             config: cfg,
             autostart_enabled: crate::autostart::is_enabled(),
+            diagnostics: diag,
         };
-        let _ = self.server_tx.send(ServerMsg::Snapshot(dto.clone()));
+        let _ = self.server_tx.send(ServerMsg::Snapshot(Box::new(dto.clone())));
         self.tray_wake.notify_one();
         dto
     }
@@ -350,7 +406,7 @@ impl DaemonBackend {
             };
             match cmd {
                 ClientMsg::Subscribe => {
-                    let _ = tx_out.send(ServerMsg::Snapshot(backend.snapshot()));
+                    let _ = tx_out.send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
                 }
                 ClientMsg::ShowHud => backend.show_hud(),
                 ClientMsg::UpdateConfig(cfg) => backend.set_config(cfg),
@@ -358,7 +414,7 @@ impl DaemonBackend {
                     if let Err(err) = crate::autostart::set_enabled(enable) {
                         warn!("Failed to update autostart: {err}");
                     }
-                    let _ = tx_out.send(ServerMsg::Snapshot(backend.snapshot()));
+                    let _ = tx_out.send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
                 }
                 ClientMsg::RefreshNow => backend.trigger_refresh(),
                 ClientMsg::HideToTray => backend.hide_hud(),

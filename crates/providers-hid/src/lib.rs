@@ -1,15 +1,40 @@
+pub mod compx_hid;
+pub mod corsair_hyperx_hid;
 pub mod hid_report_battery;
 pub mod logitech_hidpp;
+pub mod razer_hid;
 pub mod sony_hid;
+pub mod steelseries_hid;
 
 use async_trait::async_trait;
-use battmon_core::{BatteryProvider, DeviceBattery, DeviceCategory, ProviderError};
-use hidapi::{DeviceInfo, HidApi};
+use battmon_core::{
+    BatteryProvider, ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, PollOutcome,
+    ProbeEntry, ProbeOutcome, ProviderError,
+};
+use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Result of probing one HID interface against a vendor-specific battery protocol.
+pub enum VendorPollStatus {
+    Matched(Vec<DeviceBattery>),
+    Sleeping(String),
+    NotApplicable,
+}
+
+type VendorPollFn = fn(&HidDevice, &DeviceInfo, u64) -> VendorPollStatus;
+
+const VENDOR_POLLERS: &[VendorPollFn] = &[
+    sony_hid::poll_sony_controller_with_status,
+    steelseries_hid::poll_steelseries_with_status,
+    compx_hid::poll_compx_with_status,
+    razer_hid::poll_razer_with_status,
+    corsair_hyperx_hid::poll_corsair_hyperx_with_status,
+];
+
 /// Cross-platform universal USB/HID battery provider (Windows & Linux via `hidapi`).
-/// Scans all HID peripherals: generic HID Battery/Power descriptors, Sony PlayStation, and Logitech HID++.
+/// Scans standard HID Battery/Power descriptors as well as Logitech, Sony, SteelSeries,
+/// Compx/CX52850, Razer, Corsair, and HyperX wireless protocols.
 pub struct HidBatteryProvider;
 
 impl HidBatteryProvider {
@@ -21,6 +46,93 @@ impl HidBatteryProvider {
 impl Default for HidBatteryProvider {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+pub(crate) fn try_get_input_report(dev: &HidDevice, buf: &mut [u8]) -> Option<usize> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        dev.get_input_report(buf).ok()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = (dev, buf);
+        None
+    }
+}
+
+pub(crate) fn write_and_read_matching<T>(
+    dev: &HidDevice,
+    prefix: &[u8],
+    pkt_len: usize,
+    timeout_ms: i32,
+    max_reads: usize,
+    parser: impl Fn(&[u8]) -> Option<T>,
+) -> Option<T> {
+    let mut pkt = vec![0u8; pkt_len];
+    let copy_len = prefix.len().min(pkt_len);
+    pkt[..copy_len].copy_from_slice(&prefix[..copy_len]);
+    if dev.write(&pkt).is_err() {
+        return None;
+    }
+
+    let mut buf = [0u8; 128];
+    for _ in 0..max_reads {
+        let Ok(n) = dev.read_timeout(&mut buf, timeout_ms) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        if let Some(parsed) = parser(&buf[..n]) {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+pub(crate) fn clean_product_name(info: &DeviceInfo) -> Option<String> {
+    info.product_string()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn device_serial_or_vid_pid(info: &DeviceInfo) -> String {
+    info.serial_number()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{:04x}:{:04x}", info.vendor_id(), info.product_id()))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_hid_device(
+    id: String,
+    raw_name: Option<String>,
+    category: DeviceCategory,
+    connection: ConnectionKind,
+    percent: u8,
+    charging: ChargingState,
+    voltage_mv: Option<u16>,
+    source: &str,
+    now: u64,
+) -> DeviceBattery {
+    DeviceBattery {
+        id,
+        name: category.label_ru().into(),
+        raw_name,
+        alias: None,
+        category,
+        connection,
+        percent: Some(percent.min(100)),
+        sub_batteries: Vec::new(),
+        charging,
+        voltage_mv,
+        source: source.into(),
+        updated_at_epoch: now,
+        estimated_hours_left: None,
+        hidden: false,
     }
 }
 
@@ -38,7 +150,89 @@ fn infer_category_from_hid(info: &DeviceInfo) -> DeviceCategory {
     }
 }
 
-fn poll_all_hid_devices() -> Result<Vec<DeviceBattery>, ProviderError> {
+fn is_standard_kb_mouse(usage_page: u16, usage: u16) -> bool {
+    usage_page == 0x0001 && matches!(usage, 0x0002 | 0x0006)
+}
+
+fn probe_label(info: &DeviceInfo) -> String {
+    let product = clean_product_name(info);
+    let mfg = info
+        .manufacturer_string()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (mfg, product) {
+        (Some(m), Some(p)) if !p.to_ascii_lowercase().contains(&m.to_ascii_lowercase()) => {
+            format!("{m} {p}")
+        }
+        (_, Some(p)) => p,
+        (Some(m), None) => format!("{m} ({:04x}:{:04x})", info.vendor_id(), info.product_id()),
+        (None, None) => format!("HID {:04x}:{:04x}", info.vendor_id(), info.product_id()),
+    }
+}
+
+fn make_probe(info: &DeviceInfo, outcome: ProbeOutcome, detail: impl Into<String>) -> ProbeEntry {
+    ProbeEntry {
+        provider: "hid".into(),
+        label: probe_label(info),
+        vendor_id: Some(info.vendor_id()),
+        product_id: Some(info.product_id()),
+        usage_page: Some(info.usage_page()),
+        usage: Some(info.usage()),
+        outcome,
+        detail: detail.into(),
+    }
+}
+
+fn format_matched_detail(dev: &DeviceBattery) -> String {
+    let name = dev.raw_name.as_deref().unwrap_or(&dev.name);
+    let pct = dev
+        .percent
+        .map(|p| format!("{p}%"))
+        .unwrap_or_else(|| "?".into());
+    format!("{name}: {pct} ({})", dev.source)
+}
+
+fn compact_probes(probes: Vec<ProbeEntry>) -> Vec<ProbeEntry> {
+    let matched_vid_pids: HashSet<(Option<u16>, Option<u16>)> = probes
+        .iter()
+        .filter(|p| p.outcome == ProbeOutcome::Matched)
+        .map(|p| (p.vendor_id, p.product_id))
+        .collect();
+
+    let active_vid_pids: HashSet<(Option<u16>, Option<u16>)> = probes
+        .iter()
+        .filter(|p| matches!(p.outcome, ProbeOutcome::Matched | ProbeOutcome::Sleeping))
+        .map(|p| (p.vendor_id, p.product_id))
+        .collect();
+
+    let mut seen_keys = HashSet::new();
+    let mut compacted = Vec::with_capacity(probes.len());
+
+    for probe in probes {
+        let vp = (probe.vendor_id, probe.product_id);
+        if probe.outcome == ProbeOutcome::UnsupportedProtocol && active_vid_pids.contains(&vp) {
+            continue;
+        }
+        if probe.outcome == ProbeOutcome::Sleeping && matched_vid_pids.contains(&vp) {
+            continue;
+        }
+        let dedup_key = (
+            probe.vendor_id,
+            probe.product_id,
+            probe.usage_page,
+            probe.usage,
+            probe.outcome as u8,
+            probe.detail.clone(),
+        );
+        if seen_keys.insert(dedup_key) {
+            compacted.push(probe);
+        }
+    }
+
+    compacted
+}
+
+fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
     let api = HidApi::new()
         .map_err(|e| ProviderError::Unavailable(format!("HidApi init failed: {e}")))?;
 
@@ -47,44 +241,138 @@ fn poll_all_hid_devices() -> Result<Vec<DeviceBattery>, ProviderError> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let mut seen_paths = HashSet::new();
-    let mut results = Vec::new();
+    // Poll Logitech long HID++ 2.0 collections before short-only (usage 0x0001) collections.
+    let mut infos: Vec<&DeviceInfo> = api.device_list().collect();
+    infos.sort_by_key(|i| {
+        i.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID
+            && !logitech_hidpp::supports_hidpp20_long(i.usage_page(), i.usage())
+    });
 
-    for info in api.device_list() {
+    let mut seen_paths = HashSet::new();
+    let mut seen_device_ids = HashSet::new();
+    let mut devices = Vec::new();
+    let mut probes = Vec::new();
+
+    for info in infos {
         let path_key = info.path().to_string_lossy().into_owned();
         if !seen_paths.insert(path_key) {
             continue;
         }
-        let Ok(dev) = info.open_device(&api) else {
-            continue;
+
+        let dev = match info.open_device(&api) {
+            Ok(dev) => dev,
+            Err(err) => {
+                if !is_standard_kb_mouse(info.usage_page(), info.usage()) {
+                    probes.push(make_probe(
+                        info,
+                        ProbeOutcome::AccessDenied,
+                        format!("Open failed: {err}"),
+                    ));
+                }
+                continue;
+            }
         };
 
-        // 1. Vendor-specific protocols where standard HID battery reports are absent.
-        if info.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID {
-            let hidpp = logitech_hidpp::poll_logitech_device(&dev, info, now);
-            if !hidpp.is_empty() {
-                results.extend(hidpp);
+        // 1. Logitech HID++ (2.0 long + 1.0 short register fallback across Windows collections).
+        if info.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID
+            && logitech_hidpp::is_hidpp_collection(info.usage_page())
+        {
+            let pid_prefix = format!("hidpp:{:04x}:", info.product_id());
+            let had_existing_for_pid = seen_device_ids
+                .iter()
+                .any(|id: &String| id.starts_with(&pid_prefix));
+
+            let logi = logitech_hidpp::poll_logitech_device_with_diagnostics(
+                &dev,
+                info,
+                &mut seen_device_ids,
+                now,
+            );
+            if !logi.devices.is_empty() {
+                for d in logi.devices {
+                    probes.push(make_probe(info, ProbeOutcome::Matched, format_matched_detail(&d)));
+                    devices.push(d);
+                }
                 continue;
             }
-        }
-
-        if sony_hid::is_sony_controller(info.vendor_id(), info.product_id()) {
-            if let Some(sony) = sony_hid::try_poll_sony_controller(&dev, info, now) {
-                results.push(sony);
+            if !logi.sleeping_slots.is_empty() {
+                probes.push(make_probe(
+                    info,
+                    ProbeOutcome::Sleeping,
+                    format!("Paired HID++ slots sleeping: {:?}", logi.sleeping_slots),
+                ));
                 continue;
             }
+            if !had_existing_for_pid {
+                probes.push(make_probe(
+                    info,
+                    ProbeOutcome::Sleeping,
+                    "No awake Logitech HID++ devices on receiver",
+                ));
+            }
+            continue;
         }
 
-        // 2. Universal USB HID Battery System / Power Device / Generic Battery Strength descriptor.
+        // 2. Registered vendor dongle protocols (Sony, SteelSeries, Compx, Razer, Corsair, HyperX).
+        let mut handled_by_vendor = false;
+        for poller in VENDOR_POLLERS {
+            match poller(&dev, info, now) {
+                VendorPollStatus::Matched(matched) => {
+                    for d in matched {
+                        if seen_device_ids.insert(d.id.clone()) {
+                            probes.push(make_probe(
+                                info,
+                                ProbeOutcome::Matched,
+                                format_matched_detail(&d),
+                            ));
+                            devices.push(d);
+                        }
+                    }
+                    handled_by_vendor = true;
+                    break;
+                }
+                VendorPollStatus::Sleeping(detail) => {
+                    probes.push(make_probe(info, ProbeOutcome::Sleeping, detail));
+                    handled_by_vendor = true;
+                    break;
+                }
+                VendorPollStatus::NotApplicable => {}
+            }
+        }
+        if handled_by_vendor {
+            continue;
+        }
+
+        // 3. Universal USB HID Battery System / Power Device / Generic Battery Strength descriptor.
         let category = infer_category_from_hid(info);
         if let Some(generic) =
             hid_report_battery::try_poll_generic_hid_battery(&dev, info, category, now)
         {
-            results.push(generic);
+            if seen_device_ids.insert(generic.id.clone()) {
+                probes.push(make_probe(
+                    info,
+                    ProbeOutcome::Matched,
+                    format_matched_detail(&generic),
+                ));
+                devices.push(generic);
+            }
+            continue;
+        }
+
+        // 4. Record openable vendor interfaces that lack a known battery parser (never write blindly).
+        if info.usage_page() >= 0xFF00 {
+            probes.push(make_probe(
+                info,
+                ProbeOutcome::UnsupportedProtocol,
+                "Openable vendor HID interface without a matching battery protocol",
+            ));
         }
     }
 
-    Ok(results)
+    Ok(PollOutcome {
+        devices,
+        probes: compact_probes(probes),
+    })
 }
 
 #[async_trait]
@@ -94,8 +382,55 @@ impl BatteryProvider for HidBatteryProvider {
     }
 
     async fn poll_devices(&self) -> Result<Vec<DeviceBattery>, ProviderError> {
-        tokio::task::spawn_blocking(poll_all_hid_devices)
+        Ok(self.poll_with_diagnostics().await?.devices)
+    }
+
+    async fn poll_with_diagnostics(&self) -> Result<PollOutcome, ProviderError> {
+        tokio::task::spawn_blocking(poll_all_hid_with_diagnostics)
             .await
             .map_err(|e| ProviderError::Transport(format!("HID task join error: {e}")))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_probe(vid: u16, pid: u16, up: u16, u: u16, outcome: ProbeOutcome) -> ProbeEntry {
+        ProbeEntry {
+            provider: "hid".into(),
+            label: format!("Test {vid:04x}:{pid:04x}"),
+            vendor_id: Some(vid),
+            product_id: Some(pid),
+            usage_page: Some(up),
+            usage: Some(u),
+            outcome,
+            detail: "detail".into(),
+        }
+    }
+
+    #[test]
+    fn skips_standard_keyboard_and_mouse_collections() {
+        assert!(is_standard_kb_mouse(0x01, 0x02));
+        assert!(is_standard_kb_mouse(0x01, 0x06));
+        assert!(!is_standard_kb_mouse(0x01, 0x05)); // Gamepad
+        assert!(!is_standard_kb_mouse(0xFF00, 0x02)); // Vendor
+    }
+
+    #[test]
+    fn compacts_redundant_probes_while_preserving_unknown_vendor_entries() {
+        let probes = vec![
+            sample_probe(0x1038, 0x2253, 0xFFC0, 0x01, ProbeOutcome::Matched),
+            sample_probe(0x1038, 0x2253, 0xFF00, 0x01, ProbeOutcome::Sleeping),
+            sample_probe(0x1038, 0x2253, 0xFF01, 0x01, ProbeOutcome::UnsupportedProtocol),
+            sample_probe(0xDEAD, 0xBEEF, 0xFF00, 0x01, ProbeOutcome::UnsupportedProtocol),
+            sample_probe(0xDEAD, 0xBEEF, 0xFF00, 0x01, ProbeOutcome::UnsupportedProtocol),
+        ];
+
+        let out = compact_probes(probes);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].outcome, ProbeOutcome::Matched);
+        assert_eq!(out[1].vendor_id, Some(0xDEAD));
+        assert_eq!(out[1].outcome, ProbeOutcome::UnsupportedProtocol);
     }
 }
