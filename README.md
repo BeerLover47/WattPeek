@@ -1,21 +1,51 @@
 # WattPeek
 
-Лёгкий кроссплатформенный HUD на **чистом Rust (`eframe` / `egui`)** для отслеживания заряда беспроводных устройств (внутриканальные и накладные наушники, мышки, клавиатуры, геймпады) на **Ubuntu** и **Windows** без лишних системных зависимостей.
+Кроссплатформенный монитор заряда беспроводных и USB-устройств (наушники, TWS, мыши, клавиатуры, геймпады) на Rust для **Ubuntu (Linux)** и **Windows**.
 
-## Возможности
-- **Ubuntu (Linux):** подписка на `UPower`, `BlueZ` (`zbus`) и прямое чтение `/sys/class/power_supply/*` (драйверы ядра для любых вендоров).
-- **Windows:** чтение PnP-свойства `DEVPKEY_Bluetooth_Battery` и BLE GATT Battery Service (`0x180F` / `0x2A19`).
-- **USB / HID (Windows + Linux):** универсальный сканер HID-устройств (`hidapi`) — стандартные HID Battery/Power дескрипторы (`0x84`/`0x85`/`0x06:0x20`), Sony DualSense/DualShock 4 и Logitech HID++ 2.0+.
-- **Интерфейс и интеграция:** отображение по категориям («Наушники», «Мышь», «Клавиатура», «Геймпад») с разными иконками для внутриканальных и накладных наушников, системный трей (`ksni` на Linux, `tray-icon` на Windows), 10 цветовых тем и автозапуск (Windows + Linux) в режиме разработчика, тихие уведомления о низком заряде (порог 25% по умолчанию) и встроенный Демо-режим.
+## Требования
+- [Rust](https://rustup.rs/) (`cargo`, стабильная версия)
+- На **Windows** дополнительно: MSVC Build Tools (устанавливаются через Visual Studio Installer или `rustup` при первой настройке)
 
-## Сборка и запуск (без `sudo apt install`)
+## Запуск на Ubuntu (Linux)
+
 ```bash
-cargo test --workspace
-cargo run --release -p wattpeek
+git clone git@github.com:BeerLover47/WattPeek.git
+cd WattPeek
+cargo build --release -p wattpeek
 ```
 
-*(Опционально)* Чтобы разрешить чтение USB-донглов по `hidraw` на Ubuntu без `root`:
+Запуск:
+```bash
+./target/release/wattpeek
+```
+
+### Установка в систему (по желанию)
+```bash
+mkdir -p ~/.local/bin ~/.local/share/applications
+cp target/release/wattpeek ~/.local/bin/wattpeek
+cp packaging/linux/wattpeek.desktop ~/.local/share/applications/wattpeek.desktop
+```
+
+Если USB-донглы не отдают заряд без `root`, разрешите доступ к `hidraw`:
 ```bash
 sudo cp packaging/linux/60-wattpeek-hid.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
+
+## Запуск на Windows
+
+```powershell
+git clone git@github.com:BeerLover47/WattPeek.git
+cd WattPeek
+cargo build --release -p wattpeek
+```
+
+Готовый файл: `target\release\wattpeek.exe`  
+Либо быстрый запуск без отдельного шага:
+```powershell
+cargo run --release -p wattpeek
+```
+
+## Полезные флаги
+- `wattpeek` — запуск приложения и открытие окна (повторный запуск поднимает уже работающее окно из трея)
+- `wattpeek --tray` — тихий запуск сразу в системный трей (используется автозапуском)
