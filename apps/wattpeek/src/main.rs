@@ -13,14 +13,85 @@ use ipc::HudClient;
 pub(crate) const HUD_WIDTH: f32 = 360.0;
 pub(crate) const HUD_HEIGHT: f32 = 480.0;
 
+fn log_file_path() -> std::path::PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("wattpeek")
+        .join("wattpeek.log")
+}
+
+fn append_panic_line(msg: &str) {
+    let path = log_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+fn init_logging(is_hud: bool) {
+    let path = log_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    let truncate = !is_hud
+        && std::fs::metadata(&path)
+            .map(|m| m.len() > 512 * 1024)
+            .unwrap_or(false);
+
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(truncate)
+        .append(!truncate)
+        .open(&path)
+        .ok();
+
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let pid = std::process::id();
+        append_panic_line(&format!("PANIC [pid={pid}, hud={is_hud}]: {info}"));
+        prev_hook(info);
+    }));
+
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+
+    if let Some(f) = file {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(f))
+            .try_init();
+    } else {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .try_init();
+    }
+}
+
 fn run_hud_process(port: u16) -> eframe::Result<()> {
+    tracing::info!(
+        "HUD process starting (pid={}) -> 127.0.0.1:{port}",
+        std::process::id()
+    );
     let client = match HudClient::connect(port) {
         Ok(c) => c,
         Err(err) => {
+            tracing::error!("Failed to connect to WattPeek daemon on port {port}: {err}");
             eprintln!("Failed to connect to WattPeek daemon on port {port}: {err}");
             std::process::exit(1);
         }
     };
+    tracing::info!("HUD connected to daemon IPC, initializing eframe window");
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([HUD_WIDTH, HUD_HEIGHT])
@@ -41,24 +112,33 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let res = eframe::run_native(
         "WattPeek",
         native_options,
-        Box::new(move |cc| Ok(Box::new(ui::WattPeekApp::new(cc, client)))),
-    )
+        Box::new(move |cc| {
+            tracing::info!(
+                "eframe CreationContext ready (pixels_per_point={})",
+                cc.egui_ctx.pixels_per_point()
+            );
+            Ok(Box::new(ui::WattPeekApp::new(cc, client)))
+        }),
+    );
+    if let Err(ref err) = res {
+        tracing::error!("eframe::run_native exited with error: {err:?}");
+    } else {
+        tracing::info!("eframe::run_native exited cleanly");
+    }
+    res
 }
 
 fn main() -> eframe::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let is_hud = raw_args.first().map(String::as_str) == Some("--hud");
+    init_logging(is_hud);
 
     let mut start_with_hud = true;
     let mut run_diag_once = false;
-    let mut args = std::env::args().skip(1);
+    let mut args = raw_args.into_iter();
     while let Some(flag) = args.next() {
         if flag == "--hud" {
             if let Some(port_str) = args.next() {

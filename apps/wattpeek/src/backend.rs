@@ -135,10 +135,13 @@ impl DaemonBackend {
             return;
         }
         let Ok(exe) = std::env::current_exe() else {
+            warn!("Cannot resolve current_exe() to spawn HUD");
             return;
         };
-        match Command::new(exe).arg("--hud").arg(port.to_string()).spawn() {
+        info!("Spawning HUD: {} --hud {port}", exe.display());
+        match Command::new(&exe).arg("--hud").arg(port.to_string()).spawn() {
             Ok(child) => {
+                info!("Spawned HUD process pid={}", child.id());
                 *self.hud_child.lock().unwrap() = Some(child);
                 self.tray_wake.notify_one();
             }
