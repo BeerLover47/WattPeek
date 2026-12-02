@@ -337,10 +337,6 @@ impl WattPeekApp {
         let initial_theme = client.snapshot().config.theme;
         configure_visuals(&cc.egui_ctx, initial_theme);
         client.bind_egui_ctx(cc.egui_ctx.clone());
-        if let Some([x, y]) = crate::compute_hud_anchor_pos(cc.egui_ctx.pixels_per_point()) {
-            cc.egui_ctx
-                .send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(x, y)));
-        }
 
         let logo_texture = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon_64.png"))
             .ok()

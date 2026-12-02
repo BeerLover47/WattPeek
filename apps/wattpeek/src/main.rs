@@ -13,35 +13,6 @@ use ipc::HudClient;
 pub(crate) const HUD_WIDTH: f32 = 360.0;
 pub(crate) const HUD_HEIGHT: f32 = 480.0;
 
-#[cfg(target_os = "windows")]
-pub(crate) fn compute_hud_anchor_pos(pixels_per_point: f32) -> Option<[f32; 2]> {
-    use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
-
-    let scale = if pixels_per_point.is_finite() && pixels_per_point > 0.25 {
-        pixels_per_point
-    } else {
-        1.0
-    };
-    let mut work: RECT = unsafe { std::mem::zeroed() };
-    let ok = unsafe {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0)
-    };
-    if ok == 0 {
-        return None;
-    }
-    let right = work.right as f32 / scale;
-    let bottom = work.bottom as f32 / scale;
-    let x = (right - HUD_WIDTH - 12.0).max(8.0);
-    let y = (bottom - HUD_HEIGHT - 12.0).max(8.0);
-    Some([x, y])
-}
-
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn compute_hud_anchor_pos(_pixels_per_point: f32) -> Option<[f32; 2]> {
-    None
-}
-
 fn run_hud_process(port: u16) -> eframe::Result<()> {
     let client = match HudClient::connect(port) {
         Ok(c) => c,
@@ -56,12 +27,9 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
         .with_transparent(false)
         .with_decorations(false)
         .with_resizable(false)
+        .with_active(true)
         .with_app_id("wattpeek")
         .with_title("WattPeek");
-
-    if let Some([x, y]) = compute_hud_anchor_pos(1.0) {
-        viewport = viewport.with_position([x, y]);
-    }
 
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
@@ -69,6 +37,7 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        centered: true,
         ..Default::default()
     };
 
