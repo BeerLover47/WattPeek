@@ -154,6 +154,10 @@ fn is_standard_kb_mouse(usage_page: u16, usage: u16) -> bool {
     usage_page == 0x0001 && matches!(usage, 0x0002 | 0x0006)
 }
 
+fn is_hid_gamepad_collection(usage_page: u16, usage: u16) -> bool {
+    usage_page == 0x0001 && matches!(usage, 0x0004 | 0x0005)
+}
+
 fn probe_label(info: &DeviceInfo) -> String {
     let product = clean_product_name(info);
     let mfg = info
@@ -359,12 +363,18 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
             continue;
         }
 
-        // 4. Record openable vendor interfaces that lack a known battery parser (never write blindly).
+        // 4. Record openable vendor or gamepad interfaces that lack a known battery parser (never write blindly).
         if info.usage_page() >= 0xFF00 {
             probes.push(make_probe(
                 info,
                 ProbeOutcome::UnsupportedProtocol,
                 "Openable vendor HID interface without a matching battery protocol",
+            ));
+        } else if is_hid_gamepad_collection(info.usage_page(), info.usage()) {
+            probes.push(make_probe(
+                info,
+                ProbeOutcome::UnsupportedProtocol,
+                "HID gamepad interface without a battery protocol",
             ));
         }
     }
@@ -431,6 +441,49 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].outcome, ProbeOutcome::Matched);
         assert_eq!(out[1].vendor_id, Some(0xDEAD));
+        assert_eq!(out[1].outcome, ProbeOutcome::UnsupportedProtocol);
+    }
+
+    #[test]
+    fn identifies_and_compacts_hid_gamepad_collection_probes() {
+        assert!(is_hid_gamepad_collection(0x0001, 0x0004)); // Joystick
+        assert!(is_hid_gamepad_collection(0x0001, 0x0005)); // Gamepad
+        assert!(!is_hid_gamepad_collection(0x0001, 0x0002)); // Mouse
+        assert!(!is_hid_gamepad_collection(0xFF00, 0x0005)); // Vendor page
+
+        let probes = vec![
+            // Sony DualSense matched on gamepad collection: unsupported entry on same VID:PID should drop.
+            sample_probe(0x054C, 0x0CE6, 0x0001, 0x0005, ProbeOutcome::Matched),
+            sample_probe(
+                0x054C,
+                0x0CE6,
+                0x0001,
+                0x0005,
+                ProbeOutcome::UnsupportedProtocol,
+            ),
+            // Third-party gamepad dongle with duplicate unsupported gamepad probes: keep one.
+            sample_probe(
+                0x2DC8,
+                0x3106,
+                0x0001,
+                0x0005,
+                ProbeOutcome::UnsupportedProtocol,
+            ),
+            sample_probe(
+                0x2DC8,
+                0x3106,
+                0x0001,
+                0x0005,
+                ProbeOutcome::UnsupportedProtocol,
+            ),
+        ];
+
+        let out = compact_probes(probes);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].vendor_id, Some(0x054C));
+        assert_eq!(out[0].outcome, ProbeOutcome::Matched);
+        assert_eq!(out[1].vendor_id, Some(0x2DC8));
+        assert_eq!(out[1].product_id, Some(0x3106));
         assert_eq!(out[1].outcome, ProbeOutcome::UnsupportedProtocol);
     }
 }

@@ -2,6 +2,26 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+/// Application UI language (English by default, Russian as secondary).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    #[default]
+    En,
+    Ru,
+}
+
+impl UiLanguage {
+    pub const ALL: [UiLanguage; 2] = [UiLanguage::En, UiLanguage::Ru];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Ru => "Русский",
+        }
+    }
+}
+
 /// UI color theme presets selectable in Developer Mode.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -33,19 +53,37 @@ impl UiTheme {
         UiTheme::Light,
     ];
 
-    pub fn label_ru(self) -> &'static str {
-        match self {
-            Self::Graphite => "Графит",
-            Self::Obsidian => "Обсидиан",
-            Self::Ocean => "Океан",
-            Self::Nord => "Север",
-            Self::Emerald => "Изумруд",
-            Self::Violet => "Фиолет",
-            Self::Crimson => "Рубин",
-            Self::Charcoal => "Янтарь",
-            Self::MintLight => "Мята",
-            Self::Light => "Светлая",
+    pub fn label(self, lang: UiLanguage) -> &'static str {
+        match lang {
+            UiLanguage::En => match self {
+                Self::Graphite => "Graphite",
+                Self::Obsidian => "Obsidian",
+                Self::Ocean => "Ocean",
+                Self::Nord => "Nord",
+                Self::Emerald => "Emerald",
+                Self::Violet => "Violet",
+                Self::Crimson => "Crimson",
+                Self::Charcoal => "Amber",
+                Self::MintLight => "Mint",
+                Self::Light => "Light",
+            },
+            UiLanguage::Ru => match self {
+                Self::Graphite => "Графит",
+                Self::Obsidian => "Обсидиан",
+                Self::Ocean => "Океан",
+                Self::Nord => "Север",
+                Self::Emerald => "Изумруд",
+                Self::Violet => "Фиолет",
+                Self::Crimson => "Рубин",
+                Self::Charcoal => "Янтарь",
+                Self::MintLight => "Мята",
+                Self::Light => "Светлая",
+            },
         }
+    }
+
+    pub fn label_ru(self) -> &'static str {
+        self.label(UiLanguage::Ru)
     }
 }
 
@@ -80,14 +118,27 @@ impl UiLayout {
         }
     }
 
-    pub fn label_ru(self) -> &'static str {
-        match self {
-            Self::Flyout => "1 · Системный",
-            Self::Minimal => "2 · Минимал",
-            Self::Compact => "3 · Компакт",
-            Self::Meter => "4 · Шкала",
-            Self::Studio => "5 · Студия",
+    pub fn label(self, lang: UiLanguage) -> &'static str {
+        match lang {
+            UiLanguage::En => match self {
+                Self::Flyout => "1 · System",
+                Self::Minimal => "2 · Minimal",
+                Self::Compact => "3 · Compact",
+                Self::Meter => "4 · Meter",
+                Self::Studio => "5 · Studio",
+            },
+            UiLanguage::Ru => match self {
+                Self::Flyout => "1 · Системный",
+                Self::Minimal => "2 · Минимал",
+                Self::Compact => "3 · Компакт",
+                Self::Meter => "4 · Шкала",
+                Self::Studio => "5 · Студия",
+            },
         }
+    }
+
+    pub fn label_ru(self) -> &'static str {
+        self.label(UiLanguage::Ru)
     }
 }
 
@@ -101,6 +152,7 @@ pub struct AppConfig {
     pub notifications_enabled: bool,
     pub demo_mode: bool,
     pub dev_mode: bool,
+    pub language: UiLanguage,
     pub theme: UiTheme,
     pub layout: UiLayout,
     pub show_device_names: bool,
@@ -121,6 +173,7 @@ impl Default for AppConfig {
             notifications_enabled: true,
             demo_mode: false,
             dev_mode: false,
+            language: UiLanguage::En,
             theme: UiTheme::Graphite,
             layout: UiLayout::Flyout,
             show_device_names: false,

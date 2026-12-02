@@ -1,7 +1,8 @@
+use crate::i18n;
 use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto};
 use battmon_core::{
     AppConfig, BatteryProvider, DeviceAggregator, DeviceBattery, DiagnosticSnapshot, MockProvider,
-    NotificationEvent, ProbeEntry, ProviderStatus,
+    NotificationEvent, ProbeEntry, ProviderStatus, UiLanguage,
 };
 use battmon_providers_hid::HidBatteryProvider;
 use battmon_providers_linux::{BluezProvider, SysfsPowerProvider, UPowerProvider};
@@ -274,7 +275,7 @@ impl DaemonBackend {
         }
 
         for alert in alerts {
-            Self::dispatch_notification(&alert);
+            Self::dispatch_notification(&alert, cfg.language);
         }
 
         let dto = SnapshotDto {
@@ -288,16 +289,8 @@ impl DaemonBackend {
         dto
     }
 
-    fn dispatch_notification(event: &NotificationEvent) {
-        let summary = if event.is_critical {
-            format!("Критический заряд: {}", event.device_name)
-        } else {
-            format!("Низкий заряд: {}", event.device_name)
-        };
-        let body = format!(
-            "Осталось {}% (порог {}%). Пора подключить зарядку.",
-            event.percent, event.threshold
-        );
+    fn dispatch_notification(event: &NotificationEvent, lang: UiLanguage) {
+        let (summary, body) = i18n::notification_text(event, lang);
         let mut n = Notification::new();
         n.appname("WattPeek")
             .summary(&summary)

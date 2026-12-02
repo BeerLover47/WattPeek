@@ -2,6 +2,7 @@
 
 mod autostart;
 mod backend;
+mod i18n;
 mod ipc;
 mod tray;
 mod ui;

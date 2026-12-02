@@ -39,6 +39,7 @@ impl DeviceAggregator {
         }
         match source {
             "sysfs" => 45,
+            "win-gip" => 44,
             "win-xinput" | "ble-gatt" => 40,
             "upower" | "win-pnp" => 30,
             "bluez" => 20,
@@ -117,10 +118,10 @@ impl DeviceAggregator {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| dev.category.label_ru())
+                    .unwrap_or_else(|| dev.category.label(config.language))
                     .to_string()
             } else {
-                dev.category.label_ru().to_string()
+                dev.category.label(config.language).to_string()
             };
 
             if let Some(alias) = config.aliases.get(&dev.id) {
@@ -305,9 +306,26 @@ mod tests {
         let (devices, _) = agg.ingest(vec![upower, hid], &cfg);
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].source, "hid-battery");
-        assert_eq!(devices[0].name, "Мышь");
+        assert_eq!(devices[0].name, "Mouse");
         assert_eq!(devices[0].percent, Some(72));
         assert_eq!(devices[0].voltage_mv, Some(3900));
+
+        let ru_cfg = AppConfig {
+            language: crate::config::UiLanguage::Ru,
+            ..Default::default()
+        };
+        let (ru_devices, _) = agg.ingest(
+            vec![make_dev(
+                "hid:mouse:1",
+                Some("Wireless Gaming Mouse"),
+                DeviceCategory::Mouse,
+                72,
+                "hid-battery",
+                1001,
+            )],
+            &ru_cfg,
+        );
+        assert_eq!(ru_devices[0].name, "Мышь");
     }
 
     #[test]
@@ -320,8 +338,8 @@ mod tests {
 
         let (devices, _) = agg.ingest(vec![m1, m2], &cfg);
         assert_eq!(devices.len(), 2);
-        assert_eq!(devices[0].name, "Мышь");
-        assert_eq!(devices[1].name, "Мышь");
+        assert_eq!(devices[0].name, "Mouse");
+        assert_eq!(devices[1].name, "Mouse");
     }
 
     #[test]

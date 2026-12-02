@@ -1,0 +1,314 @@
+use battmon_core::{ConnectionKind, NotificationEvent, UiLanguage};
+
+#[inline]
+fn tr(lang: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
+    match lang {
+        UiLanguage::En => en,
+        UiLanguage::Ru => ru,
+    }
+}
+
+// Header
+pub fn demo_on(lang: UiLanguage) -> &'static str {
+    tr(lang, "Demo: On", "Демо: Вкл")
+}
+
+pub fn demo_off(lang: UiLanguage) -> &'static str {
+    tr(lang, "Demo: Off", "Демо: Выкл")
+}
+
+pub fn demo_tooltip(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Sample devices to preview the interface without real hardware",
+        "Тестовые устройства для просмотра интерфейса без реальных гаджетов",
+    )
+}
+
+pub fn tooltip_close(lang: UiLanguage) -> &'static str {
+    tr(lang, "Minimize or exit", "Свернуть или закрыть")
+}
+
+pub fn tooltip_settings(lang: UiLanguage) -> &'static str {
+    tr(lang, "Settings", "Настройки")
+}
+
+pub fn tooltip_refresh(lang: UiLanguage) -> &'static str {
+    tr(lang, "Refresh devices", "Обновить устройства")
+}
+
+// Settings
+pub fn language_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "Language", "Язык")
+}
+
+pub fn silent_notifications(lang: UiLanguage) -> &'static str {
+    tr(lang, "Silent low-battery alerts", "Тихие уведомления о разряде")
+}
+
+pub fn notifications_hint(lang: UiLanguage, threshold: u8) -> String {
+    match lang {
+        UiLanguage::En => {
+            format!("Delivered silently to the notification center below {threshold}%.")
+        }
+        UiLanguage::Ru => {
+            format!("Приходят без звука в центр уведомлений при заряде ниже {threshold}%.")
+        }
+    }
+}
+
+pub fn tray_percent(lang: UiLanguage) -> &'static str {
+    tr(lang, "Battery % in tray", "Процент заряда в трее")
+}
+
+pub fn layout_header(lang: UiLanguage, mono: bool) -> &'static str {
+    if mono {
+        tr(lang, "INTERFACE LAYOUT (1–5)", "ВИД ИНТЕРФЕЙСА (1–5)")
+    } else {
+        tr(lang, "Interface layout (1–5 below)", "Вид интерфейса (1–5 внизу)")
+    }
+}
+
+pub fn dev_mode(lang: UiLanguage) -> &'static str {
+    tr(lang, "Developer mode", "Режим разработчика")
+}
+
+pub fn dev_section_header(lang: UiLanguage) -> &'static str {
+    tr(lang, "SETTINGS & EXPERIMENTS", "НАСТРОЙКИ И ЭКСПЕРИМЕНТЫ")
+}
+
+pub fn theme_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "Interface theme", "Цвет интерфейса")
+}
+
+pub fn autostart(lang: UiLanguage) -> &'static str {
+    tr(lang, "Launch on login", "Автозапуск при входе")
+}
+
+pub fn alert_threshold(lang: UiLanguage) -> &'static str {
+    tr(lang, "Alert threshold", "Порог уведомлений")
+}
+
+pub fn exp_model_names(lang: UiLanguage) -> &'static str {
+    tr(lang, "Model names (exp.)", "Названия моделей (эксп.)")
+}
+
+pub fn exp_fast_polling(lang: UiLanguage) -> &'static str {
+    tr(lang, "Fast 5s polling (exp.)", "Быстрый опрос 5 сек (эксп.)")
+}
+
+pub fn exp_diagnostics(lang: UiLanguage) -> &'static str {
+    tr(lang, "Device diagnostics (exp.)", "Диагностика устройств (эксп.)")
+}
+
+pub fn show_hidden_devices(lang: UiLanguage) -> &'static str {
+    tr(lang, "Show hidden devices", "Показать скрытые устройства")
+}
+
+// Diagnostics
+pub fn diag_providers(lang: UiLanguage) -> &'static str {
+    tr(lang, "PROVIDERS", "ПРОВАЙДЕРЫ")
+}
+
+pub fn diag_copied(lang: UiLanguage) -> &'static str {
+    tr(lang, "Copied", "Скопировано")
+}
+
+pub fn diag_copy_report(lang: UiLanguage) -> &'static str {
+    tr(lang, "Copy report", "Копировать отчёт")
+}
+
+pub fn diag_empty_summary(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "No summary collected yet (click refresh).",
+        "Сводка ещё не собрана (нажмите обновить).",
+    )
+}
+
+pub fn diag_interfaces(lang: UiLanguage, count: usize) -> String {
+    match lang {
+        UiLanguage::En => format!("INTERFACES ({count})"),
+        UiLanguage::Ru => format!("ИНТЕРФЕЙСЫ ({count})"),
+    }
+}
+
+// Device list & cards
+pub fn empty_devices_title(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "No wireless devices found",
+        "Беспроводные устройства не найдены",
+    )
+}
+
+pub fn empty_devices_hint(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Connect headphones, a mouse, or a keyboard,\nor enable demo mode in the header.",
+        "Подключите наушники, мышь или клавиатуру,\nлибо включите демо-режим в шапке.",
+    )
+}
+
+pub fn enable_demo_mode(lang: UiLanguage) -> &'static str {
+    tr(lang, "Enable demo mode", "Включить демо-режим")
+}
+
+pub fn disable_demo_mode(lang: UiLanguage) -> &'static str {
+    tr(lang, "Disable demo mode", "Выключить демо-режим")
+}
+
+pub fn connection_label(kind: ConnectionKind, lang: UiLanguage) -> &'static str {
+    match kind {
+        ConnectionKind::Bluetooth => "Bluetooth",
+        ConnectionKind::BluetoothLE => "BLE",
+        ConnectionKind::UsbDongle => tr(lang, "Wireless", "Беспроводная"),
+        ConnectionKind::WiredUsb => "USB",
+        ConnectionKind::Unknown => tr(lang, "System", "Система"),
+    }
+}
+
+pub fn state_charging(lang: UiLanguage) -> &'static str {
+    tr(lang, "Charging", "заряжается")
+}
+
+pub fn state_full(lang: UiLanguage) -> &'static str {
+    tr(lang, "Full", "заряжено")
+}
+
+pub fn state_low_battery(lang: UiLanguage) -> &'static str {
+    tr(lang, "Low battery", "низкий заряд")
+}
+
+pub fn state_hours_left(lang: UiLanguage, hours: f32) -> String {
+    match lang {
+        UiLanguage::En => format!("~{hours:.1} h"),
+        UiLanguage::Ru => format!("~{hours:.1} ч"),
+    }
+}
+
+pub fn connected_no_battery_data(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Connected · no battery data",
+        "Подключён · нет данных о заряде",
+    )
+}
+
+pub fn click_to_rename(lang: UiLanguage) -> &'static str {
+    tr(lang, "Click to rename", "Нажмите, чтобы задать своё имя")
+}
+
+pub fn ctx_auto_tray(lang: UiLanguage) -> &'static str {
+    tr(lang, "Auto-select in tray", "Автовыбор устройства в трее")
+}
+
+pub fn ctx_show_in_tray(lang: UiLanguage) -> &'static str {
+    tr(lang, "Show in tray", "Показывать в трее")
+}
+
+pub fn ctx_rename(lang: UiLanguage) -> &'static str {
+    tr(lang, "Rename", "Переименовать")
+}
+
+pub fn ctx_hide_device(lang: UiLanguage) -> &'static str {
+    tr(lang, "Hide device", "Скрыть устройство")
+}
+
+// Footer
+pub fn footer_devices_count(lang: UiLanguage, count: usize, dev_mode: bool) -> String {
+    let mode_tag = if dev_mode { " · DEV" } else { "" };
+    match lang {
+        UiLanguage::En => format!("Devices: {count}{mode_tag}"),
+        UiLanguage::Ru => format!("Устройств: {count}{mode_tag}"),
+    }
+}
+
+// Close modal
+pub fn close_modal_title(lang: UiLanguage) -> &'static str {
+    tr(lang, "Minimize or exit?", "Скрыть или завершить?")
+}
+
+pub fn close_modal_desc(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "WattPeek will keep monitoring battery levels in the tray.",
+        "В трее приложение продолжит следить за зарядом.",
+    )
+}
+
+pub fn minimize_to_tray(lang: UiLanguage) -> &'static str {
+    tr(lang, "Minimize to tray", "Свернуть в трей")
+}
+
+pub fn exit_app(lang: UiLanguage) -> &'static str {
+    tr(lang, "Exit", "Завершить")
+}
+
+// Tray
+pub fn tray_no_active_devices(lang: UiLanguage) -> &'static str {
+    tr(lang, "No active devices", "Нет активных устройств")
+}
+
+pub fn tray_no_devices_found(lang: UiLanguage) -> &'static str {
+    tr(lang, "No devices found", "Устройства не найдены")
+}
+
+pub fn tray_charging(lang: UiLanguage) -> &'static str {
+    tr(lang, "charging", "заряжается")
+}
+
+pub fn tray_hide_to_tray(lang: UiLanguage) -> &'static str {
+    tr(lang, "Hide to tray", "Скрыть в трей")
+}
+
+pub fn tray_show_window(lang: UiLanguage) -> &'static str {
+    tr(lang, "Show window", "Показать окно")
+}
+
+pub fn tray_refresh_now(lang: UiLanguage) -> &'static str {
+    tr(lang, "Refresh now", "Обновить сейчас")
+}
+
+pub fn tray_exit(lang: UiLanguage) -> &'static str {
+    tr(lang, "Exit", "Выход")
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn tray_accessible_desc(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "WattPeek — wireless device battery",
+        "WattPeek — заряд беспроводных устройств",
+    )
+}
+
+// Desktop notifications
+pub fn notification_text(event: &NotificationEvent, lang: UiLanguage) -> (String, String) {
+    match lang {
+        UiLanguage::En => {
+            let summary = if event.is_critical {
+                format!("Critical battery: {}", event.device_name)
+            } else {
+                format!("Low battery: {}", event.device_name)
+            };
+            let body = format!(
+                "{}% remaining (threshold {}%). Time to plug in.",
+                event.percent, event.threshold
+            );
+            (summary, body)
+        }
+        UiLanguage::Ru => {
+            let summary = if event.is_critical {
+                format!("Критический заряд: {}", event.device_name)
+            } else {
+                format!("Низкий заряд: {}", event.device_name)
+            };
+            let body = format!(
+                "Осталось {}% (порог {}%). Пора подключить зарядку.",
+                event.percent, event.threshold
+            );
+            (summary, body)
+        }
+    }
+}

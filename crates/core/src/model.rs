@@ -1,3 +1,4 @@
+use crate::config::UiLanguage;
 use serde::{Deserialize, Serialize};
 
 /// Category of a tracked wireless or USB peripheral.
@@ -14,16 +15,31 @@ pub enum DeviceCategory {
 }
 
 impl DeviceCategory {
-    /// Human-readable Russian category label used when device model names are hidden.
-    pub fn label_ru(self) -> &'static str {
-        match self {
-            Self::Headphones | Self::Earbuds => "Наушники",
-            Self::Mouse => "Мышь",
-            Self::Keyboard => "Клавиатура",
-            Self::Gamepad => "Геймпад",
-            Self::Stylus => "Стилус",
-            Self::Other => "Устройство",
+    /// Human-readable category label in the requested UI language.
+    pub fn label(self, lang: UiLanguage) -> &'static str {
+        match lang {
+            UiLanguage::En => match self {
+                Self::Headphones | Self::Earbuds => "Headphones",
+                Self::Mouse => "Mouse",
+                Self::Keyboard => "Keyboard",
+                Self::Gamepad => "Gamepad",
+                Self::Stylus => "Stylus",
+                Self::Other => "Device",
+            },
+            UiLanguage::Ru => match self {
+                Self::Headphones | Self::Earbuds => "Наушники",
+                Self::Mouse => "Мышь",
+                Self::Keyboard => "Клавиатура",
+                Self::Gamepad => "Геймпад",
+                Self::Stylus => "Стилус",
+                Self::Other => "Устройство",
+            },
         }
+    }
+
+    /// Human-readable Russian category label kept for compatibility.
+    pub fn label_ru(self) -> &'static str {
+        self.label(UiLanguage::Ru)
     }
 }
 
@@ -275,14 +291,27 @@ pub enum ProbeOutcome {
 }
 
 impl ProbeOutcome {
-    pub fn label_ru(self) -> &'static str {
-        match self {
-            Self::Matched => "поддерживается",
-            Self::Sleeping => "спит / оффлайн",
-            Self::AccessDenied => "занято ОС",
-            Self::UnsupportedProtocol => "нет протокола",
-            Self::Skipped => "пропущено",
+    pub fn label(self, lang: UiLanguage) -> &'static str {
+        match lang {
+            UiLanguage::En => match self {
+                Self::Matched => "supported",
+                Self::Sleeping => "sleeping / offline",
+                Self::AccessDenied => "locked by OS",
+                Self::UnsupportedProtocol => "no protocol",
+                Self::Skipped => "skipped",
+            },
+            UiLanguage::Ru => match self {
+                Self::Matched => "поддерживается",
+                Self::Sleeping => "спит / оффлайн",
+                Self::AccessDenied => "занято ОС",
+                Self::UnsupportedProtocol => "нет протокола",
+                Self::Skipped => "пропущено",
+            },
         }
+    }
+
+    pub fn label_ru(self) -> &'static str {
+        self.label(UiLanguage::Ru)
     }
 }
 

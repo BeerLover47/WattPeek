@@ -5,7 +5,7 @@ pub mod model;
 pub mod provider;
 
 pub use aggregator::DeviceAggregator;
-pub use config::{AppConfig, UiLayout, UiTheme};
+pub use config::{AppConfig, UiLanguage, UiLayout, UiTheme};
 pub use mock::MockProvider;
 pub use model::{
     ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, DiagnosticSnapshot,

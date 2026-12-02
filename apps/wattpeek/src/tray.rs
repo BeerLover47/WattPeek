@@ -1,13 +1,14 @@
 use crate::backend::DaemonBackend;
-use battmon_core::{AppConfig, ChargingState, DeviceBattery, DeviceCategory};
+use crate::i18n;
+use battmon_core::{AppConfig, ChargingState, DeviceBattery, DeviceCategory, UiLanguage};
 use std::sync::Arc;
 
 /// Builds the tray tooltip description used on Linux StatusNotifier.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-fn format_tray_tooltip(devices: &[DeviceBattery]) -> String {
+fn format_tray_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
     let visible: Vec<_> = devices.iter().filter(|d| !d.hidden).take(4).collect();
     if visible.is_empty() {
-        return "Нет активных устройств".to_string();
+        return i18n::tray_no_active_devices(lang).to_string();
     }
     visible
         .iter()
@@ -34,11 +35,11 @@ fn shorten_name_chars(name: &str, max_chars: usize) -> String {
 
 /// Formats a Windows tray tooltip strictly within the 63-char legacy `szTip` cap so percentages are never clipped.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn format_win_tooltip(devices: &[DeviceBattery]) -> String {
+fn format_win_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
     const MAX_TIP_UNITS: usize = 63;
     let visible: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).take(3).collect();
     if visible.is_empty() {
-        return "WattPeek · Нет активных устройств".to_string();
+        return format!("WattPeek · {}", i18n::tray_no_active_devices(lang));
     }
 
     let pcts: Vec<String> = visible
@@ -68,19 +69,19 @@ fn format_win_tooltip(devices: &[DeviceBattery]) -> String {
     visible
         .iter()
         .zip(pcts.iter())
-        .map(|(d, p)| format!("{} {p}", shorten_name_chars(d.category.label_ru(), 8)))
+        .map(|(d, p)| format!("{} {p}", shorten_name_chars(d.category.label(lang), 8)))
         .collect::<Vec<_>>()
         .join(" · ")
 }
 
 /// Builds a concise device row label for the tray context menu.
-fn format_tray_device_label(dev: &DeviceBattery) -> String {
+fn format_tray_device_label(dev: &DeviceBattery, lang: UiLanguage) -> String {
     let pct = dev
         .percent
         .map(|p| format!("{p}%"))
         .unwrap_or_else(|| "--%".into());
     let suffix = if dev.charging == ChargingState::Charging {
-        " · заряжается".to_string()
+        format!(" · {}", i18n::tray_charging(lang))
     } else if !dev.sub_batteries.is_empty() {
         let sub = dev
             .sub_batteries
@@ -493,7 +494,7 @@ mod platform {
         }
 
         fn icon_accessible_desc(&self) -> String {
-            "WattPeek — заряд беспроводных устройств".into()
+            i18n::tray_accessible_desc(self.backend.config_snapshot().language).into()
         }
 
         fn x_ayatana_label(&self) -> String {
@@ -516,7 +517,7 @@ mod platform {
             let snap = self.backend.snapshot();
             ToolTip {
                 title: "WattPeek".into(),
-                description: format_tray_tooltip(&snap.devices),
+                description: format_tray_tooltip(&snap.devices, snap.config.language),
                 icon_name: self.icon_name(),
                 icon_pixmap: self.icon_pixmap(),
             }
@@ -529,6 +530,7 @@ mod platform {
         fn menu(&self) -> Vec<MenuItem<Self>> {
             use ksni::menu::StandardItem;
             let snap = self.backend.snapshot();
+            let lang = snap.config.language;
             let demo_active = snap.config.demo_mode;
             let hud_open = self.backend.is_hud_open();
 
@@ -539,7 +541,7 @@ mod platform {
             if visible_devs.is_empty() {
                 items.push(
                     StandardItem {
-                        label: "Устройства не найдены".into(),
+                        label: i18n::tray_no_devices_found(lang).into(),
                         icon_name: "battery-symbolic".into(),
                         enabled: false,
                         ..Default::default()
@@ -550,7 +552,7 @@ mod platform {
                 for dev in visible_devs {
                     items.push(
                         StandardItem {
-                            label: format_tray_device_label(dev),
+                            label: format_tray_device_label(dev, lang),
                             icon_name: gnome_symbolic_name(dev.category).into(),
                             activate: Box::new(|this: &mut Self| {
                                 this.backend.show_hud();
@@ -567,9 +569,9 @@ mod platform {
             items.push(
                 StandardItem {
                     label: if hud_open {
-                        "Скрыть в трей".into()
+                        i18n::tray_hide_to_tray(lang).into()
                     } else {
-                        "Показать окно".into()
+                        i18n::tray_show_window(lang).into()
                     },
                     activate: Box::new(|this: &mut Self| {
                         this.backend.toggle_hud();
@@ -580,7 +582,7 @@ mod platform {
             );
             items.push(
                 StandardItem {
-                    label: "Обновить сейчас".into(),
+                    label: i18n::tray_refresh_now(lang).into(),
                     activate: Box::new(|this: &mut Self| {
                         this.backend.trigger_refresh();
                     }),
@@ -591,9 +593,9 @@ mod platform {
             items.push(
                 StandardItem {
                     label: if demo_active {
-                        "Выключить демо-режим".into()
+                        i18n::disable_demo_mode(lang).into()
                     } else {
-                        "Включить демо-режим".into()
+                        i18n::enable_demo_mode(lang).into()
                     },
                     activate: Box::new(|this: &mut Self| {
                         this.backend.update_config(|c| c.demo_mode = !c.demo_mode);
@@ -605,7 +607,7 @@ mod platform {
             items.push(MenuItem::Separator);
             items.push(
                 StandardItem {
-                    label: "Выход".into(),
+                    label: i18n::tray_exit(lang).into(),
                     icon_name: "application-exit".into(),
                     activate: Box::new(|this: &mut Self| {
                         this.backend.quit_all();
@@ -661,18 +663,20 @@ mod platform {
         devices: &[DeviceBattery],
         hud_open: bool,
         demo_active: bool,
+        lang: UiLanguage,
     ) -> (Menu, Vec<String>) {
         let menu = Menu::new();
         let mut sig = Vec::new();
         let visible_devs: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).collect();
 
         if visible_devs.is_empty() {
-            let empty_item = MenuItem::new("Устройства не найдены", false, None);
+            let empty_label = i18n::tray_no_devices_found(lang);
+            let empty_item = MenuItem::new(empty_label, false, None);
             let _ = menu.append(&empty_item);
-            sig.push("__empty__".to_string());
+            sig.push(empty_label.to_string());
         } else {
             for dev in visible_devs {
-                let label = format_tray_device_label(dev);
+                let label = format_tray_device_label(dev, lang);
                 sig.push(label.clone());
                 let item = MenuItem::with_id("show_hud", label, true, None);
                 let _ = menu.append(&item);
@@ -681,23 +685,27 @@ mod platform {
 
         let sep1 = PredefinedMenuItem::separator();
         let toggle_label = if hud_open {
-            "Скрыть в трей"
+            i18n::tray_hide_to_tray(lang)
         } else {
-            "Показать окно"
+            i18n::tray_show_window(lang)
         };
+        let refresh_label = i18n::tray_refresh_now(lang);
         let demo_label = if demo_active {
-            "Выключить демо-режим"
+            i18n::disable_demo_mode(lang)
         } else {
-            "Включить демо-режим"
+            i18n::enable_demo_mode(lang)
         };
+        let exit_label = i18n::tray_exit(lang);
         sig.push(toggle_label.to_string());
+        sig.push(refresh_label.to_string());
         sig.push(demo_label.to_string());
+        sig.push(exit_label.to_string());
 
         let show = MenuItem::with_id("toggle", toggle_label, true, None);
-        let refresh = MenuItem::with_id("refresh", "Обновить сейчас", true, None);
+        let refresh = MenuItem::with_id("refresh", refresh_label, true, None);
         let demo = MenuItem::with_id("demo", demo_label, true, None);
         let sep2 = PredefinedMenuItem::separator();
-        let quit = MenuItem::with_id("quit", "Выход", true, None);
+        let quit = MenuItem::with_id("quit", exit_label, true, None);
         let _ = menu.append_items(&[&sep1, &show, &refresh, &demo, &sep2, &quit]);
 
         (menu, sig)
@@ -711,6 +719,7 @@ mod platform {
         last_menu_sig: &mut Vec<String>,
     ) {
         let snap = backend.snapshot();
+        let lang = snap.config.language;
         let visual = TrayVisual::from_snapshot(&snap.devices, &snap.config);
         if *last_visual != Some(visual) {
             let (rgba, w, h) = render_tray_visual(visual);
@@ -720,7 +729,7 @@ mod platform {
             *last_visual = Some(visual);
         }
 
-        let tooltip = format_win_tooltip(&snap.devices);
+        let tooltip = format_win_tooltip(&snap.devices, lang);
         if *last_tooltip != tooltip {
             let _ = tray.set_tooltip(Some(&tooltip));
             *last_tooltip = tooltip;
@@ -730,6 +739,7 @@ mod platform {
             &snap.devices,
             backend.is_hud_open(),
             snap.config.demo_mode,
+            lang,
         );
         if *last_menu_sig != menu_sig {
             tray.set_menu(Some(Box::new(menu)));
@@ -752,12 +762,14 @@ mod platform {
             }));
 
             let snap = backend.snapshot();
+            let lang = snap.config.language;
             let initial_visual = TrayVisual::from_snapshot(&snap.devices, &snap.config);
-            let initial_tooltip = format_win_tooltip(&snap.devices);
+            let initial_tooltip = format_win_tooltip(&snap.devices, lang);
             let (initial_menu, mut last_menu_sig) = build_windows_menu(
                 &snap.devices,
                 backend.is_hud_open(),
                 snap.config.demo_mode,
+                lang,
             );
             let mut last_visual = Some(initial_visual);
             let mut last_tooltip = initial_tooltip.clone();
@@ -882,10 +894,19 @@ mod tests {
         d1.name = "Wireless mouse 8k dongle-L".into();
         let mut d2 = sample_dev("headset", 91);
         d2.name = "SteelSeries Arctis Nova 5X".into();
-        let tip = format_win_tooltip(&[d1, d2]);
+        let tip = format_win_tooltip(&[d1, d2], UiLanguage::En);
         assert!(tip.encode_utf16().count() <= 63);
         assert!(tip.contains("75%"));
         assert!(tip.contains("91%"));
+
+        assert_eq!(
+            format_win_tooltip(&[], UiLanguage::En),
+            "WattPeek · No active devices"
+        );
+        assert_eq!(
+            format_win_tooltip(&[], UiLanguage::Ru),
+            "WattPeek · Нет активных устройств"
+        );
     }
 
     #[test]

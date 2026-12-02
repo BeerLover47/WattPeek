@@ -1,75 +1,78 @@
-# WattPeek `0.1.31 Beta`
+🇬🇧 **English** | [🇷🇺 Русский](README.ru.md)
 
-Кроссплатформенный монитор заряда беспроводных и USB-устройств (наушники, TWS, мыши, клавиатуры, геймпады) на Rust для **Windows** и **Ubuntu (Linux)**.
+# WattPeek `0.1.4 Beta`
+
+Cross-platform battery monitor for wireless and USB devices (headsets, TWS earbuds, mice, keyboards, gamepads) written in Rust for **Windows** and **Ubuntu (Linux)**.
 
 ---
 
-## Скачать готовую сборку (без установки Rust)
+## Download Prebuilt Binaries (No Rust Required)
 
-Перейдите в раздел **[Releases](https://github.com/BeerLover47/WattPeek/releases)** и скачайте файл для вашей системы:
+Visit **[Releases](https://github.com/BeerLover47/WattPeek/releases)** and download the package for your operating system:
 
-- **Windows:** `WattPeek-windows-x64.exe` — автономный файл, запускается двойным кликом (Rust и Visual C++ Redistributable не требуются).
+- **Windows:** `WattPeek-windows-x64.zip` — extract the archive and run `WattPeek.exe` (Rust and Visual C++ Redistributable are not required).
 - **Ubuntu / Debian:**
-  - `wattpeek_0.1.31-beta_amd64.deb` — установка одной командой (сразу ставит программу, ярлык в меню, иконку и `udev`-правила для USB-донглов):
+  - `wattpeek_0.1.4-beta_amd64.deb` — one-command installation (installs the application, app menu shortcut, icon, and `udev` rules for USB dongles):
     ```bash
     sudo apt install ./wattpeek_*.deb
     ```
-  - либо переносимый архив `WattPeek-linux-x64.tar.gz`.
+  - or the portable archive `WattPeek-linux-x64.tar.gz`.
 
 ---
 
-## Структура репозитория
-- `windows/` — быстрый запуск на Windows ([WattPeek.bat](windows/WattPeek.bat))
-- `linux/` — запуск и системная интеграция на Linux ([start.sh](linux/start.sh), udev-правила и `.desktop`)
-- `apps/wattpeek/` — интерфейс (5 стилей, 10 цветовых тем), трей и фоновый демон
-- `crates/` — ядро и провайдеры (`core`, `providers-hid`, `providers-windows`, `providers-linux`)
+## Repository Layout
+
+- `windows/` — quick launch script for Windows ([`WattPeek.bat`](windows/WattPeek.bat))
+- `linux/` — launcher and Linux desktop integration ([`start.sh`](linux/start.sh), `udev` rules, and `.desktop` entry)
+- `apps/wattpeek/` — UI (5 layouts, 10 color themes, English / Russian localization), system tray, and background daemon
+- `crates/` — core engine and device providers (`core`, `providers-hid`, `providers-windows`, `providers-linux`)
 
 ---
 
-## Сборка из исходников (для разработчиков)
+## Building from Source
 
 ### Windows
 
-#### Требования
-- [Rust](https://rustup.rs/) (`cargo`, стабильная версия)
-- MSVC Build Tools (через Visual Studio Installer с компонентом *Разработка классических приложений на C++*)
+#### Requirements
+- [Rust](https://rustup.rs/) (`cargo`, stable toolchain)
+- MSVC Build Tools (via Visual Studio Installer with the *Desktop development with C++* workload)
 
-#### Запуск
-1. Клонируйте репозиторий:
+#### Run
+1. Clone the repository:
    ```powershell
    git clone https://github.com/BeerLover47/WattPeek.git
    cd WattPeek
    ```
-2. Запустите **`windows\WattPeek.bat`** (двойным кликом или из терминала):
+2. Run **`windows\WattPeek.bat`** (double-click or from a terminal):
    ```powershell
    .\windows\WattPeek.bat
    ```
-   При первом запуске скрипт сам соберёт `target\release\wattpeek.exe` и запустит приложение без окна консоли. При следующих запусках сразу откроет готовый бинарник.
+   On the first run, the script builds `target\release\wattpeek.exe` and launches the app without a console window. Subsequent runs launch the compiled binary directly.
 
 ### Ubuntu (Linux)
 
-#### Требования
-- [Rust](https://rustup.rs/) (`cargo`, стабильная версия)
+#### Requirements
+- [Rust](https://rustup.rs/) (`cargo`, stable toolchain)
 
-#### Запуск
-1. Клонируйте репозиторий и выдайте права на запуск (один раз):
+#### Run
+1. Clone the repository and make the launcher executable (one-time setup):
    ```bash
    git clone https://github.com/BeerLover47/WattPeek.git
    cd WattPeek
    chmod +x linux/start.sh
    ```
-2. Запустите:
+2. Launch WattPeek:
    ```bash
    ./linux/start.sh
    ```
-   При первом запуске скрипт соберёт `target/release/wattpeek` и запустит приложение в фоне.
+   On the first run, the script builds `target/release/wattpeek` and starts the app in the background.
 
-#### Доступ к USB-донглам без `root` и ярлык (по желанию)
+#### Rootless USB Dongle Access & Desktop Entry (Optional)
 ```bash
 sudo cp linux/60-wattpeek-hid.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
-Установка в меню приложений:
+Install into the application menu:
 ```bash
 mkdir -p ~/.local/bin ~/.local/share/applications ~/.local/share/icons/hicolor/256x256/apps
 cp target/release/wattpeek ~/.local/bin/wattpeek
@@ -79,23 +82,36 @@ cp linux/wattpeek.desktop ~/.local/share/applications/wattpeek.desktop
 
 ---
 
-## Поддерживаемые устройства и протоколы
-- **USB-донглы и проводные HID (`providers-hid`):**
+## Supported Devices & Protocols
+
+- **USB dongles & wired HID (`providers-hid`):**
   - **Logitech HID++ 1.0 / 2.0** (Unifying, Bolt, Lightspeed)
   - **SteelSeries Arctis / Arctis Nova** (Nova 5/5X/5P, Nova 7, Nova Pro, Arctis 1/7/7+/9/Pro)
-  - **Compx / CX52850** 1K–8K мыши (ATK, VXE, Lamzu, MCHOSE, Scyrox и др.)
-  - **Razer** (90-байтный беспроводной HID-протокол)
-  - **Corsair & HyperX** (беспроводные гарнитуры VOID, Virtuoso, HS, Cloud Flight / II / Alpha)
+  - **Compx / CX52850** 1K–8K mice (ATK, VXE, Lamzu, MCHOSE, Scyrox, etc.)
+  - **Razer** (90-byte wireless HID protocol)
+  - **Corsair & HyperX** (wireless headsets: VOID, Virtuoso, HS, Cloud Flight / II / Alpha)
   - **Sony PlayStation** (DualSense, DualSense Edge, DualShock 4)
-  - **Стандартный USB HID Battery** (`Usage Page 0x85 / 0x84 / 0x06`, Feature и Input репорты)
-- **Windows (`providers-windows`):** Bluetooth (`DEVPKEY_BLUETOOTH_BATTERY`), BLE GATT (`0x180F` / `0x2A19`), беспроводные геймпады XInput
-- **Linux (`providers-linux`):** `UPower`, `sysfs` (`/sys/class/power_supply`), `BlueZ`
+  - **Generic USB HID Battery** (`Usage Page 0x85 / 0x84 / 0x06`, Feature and Input reports)
+- **Windows (`providers-windows`):**
+  - Bluetooth PnP (`DEVPKEY_BLUETOOTH_BATTERY`)
+  - BLE GATT Battery Service (`0x180F` / `0x2A19`)
+  - **`Windows.Gaming.Input` & `XInput` gamepads** (wireless, wired, and 2.4 GHz dongle controllers)
+- **Linux (`providers-linux`):**
+  - `UPower`, `sysfs` (`/sys/class/power_supply`), `BlueZ`
 
-## Полезные флаги
-Скрипты `WattPeek.bat` и `start.sh` пробрасывают аргументы в приложение:
-- `--tray` — тихий запуск сразу в системный трей (используется автозапуском)
-- `--diag` — разовый опрос устройств и вывод JSON-диагностики (`VID/PID`, `UsagePage`, статусы провайдеров) в терминал
+---
 
-## Интерфейс и диагностика
-- В окне доступны **5 стилей интерфейса** (быстрое переключение кнопками **`1–5`** внизу окна или в настройках) и **10 цветовых тем** в «Режиме разработчика».
-- Если ваш 2.4 ГГц донгл пока не поддерживается, откройте **Режим разработчика → Диагностика устройств (эксп.)** или запустите `wattpeek --diag`, чтобы посмотреть VID/PID и скопировать отчёт.
+## Useful CLI Flags
+
+Both `windows/WattPeek.bat` and `linux/start.sh` forward command-line arguments directly to the binary:
+
+- `--tray` — silent startup straight into the system tray (used by autostart)
+- `--diag` — one-shot device poll printing JSON diagnostics (`VID/PID`, `UsagePage`, provider status) to the terminal
+
+---
+
+## UI Customization & Diagnostics
+
+- Switch between **5 HUD layouts** (using keys **`1–5`** at the bottom of the window or in Settings) and **10 color themes** in Developer Mode.
+- Choose your preferred interface language (**English / Русский**) in **Settings**.
+- If your 2.4 GHz dongle or gamepad is not yet supported, open **Developer Mode → Device Diagnostics (Exp.)** or run `wattpeek --diag` to inspect `VID/PID` details and copy a diagnostic report.

@@ -1,7 +1,8 @@
+use crate::i18n;
 use crate::ipc::{ClientMsg, HudClient};
 use battmon_core::{
     AppConfig, ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, DiagnosticSnapshot,
-    ProbeOutcome, UiLayout, UiTheme,
+    ProbeOutcome, UiLanguage, UiLayout, UiTheme,
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, Frame,
@@ -462,17 +463,8 @@ fn level_color(pct: Option<u8>, charging: ChargingState, is_light: bool) -> Colo
     }
 }
 
-fn connection_label(kind: ConnectionKind) -> &'static str {
-    match kind {
-        ConnectionKind::Bluetooth => "Bluetooth",
-        ConnectionKind::BluetoothLE => "BLE",
-        ConnectionKind::UsbDongle => "Беспроводная",
-        ConnectionKind::WiredUsb => "USB",
-        ConnectionKind::Unknown => "Система",
-    }
-}
-
 fn build_device_subtitle(dev: &DeviceBattery, cfg: &AppConfig) -> String {
+    let lang = cfg.language;
     if !dev.sub_batteries.is_empty() {
         return dev
             .sub_batteries
@@ -482,27 +474,22 @@ fn build_device_subtitle(dev: &DeviceBattery, cfg: &AppConfig) -> String {
             .join("  ·  ");
     }
 
-    let mut parts = vec![connection_label(dev.connection).to_string()];
+    if dev.percent.is_none() {
+        return i18n::connected_no_battery_data(lang).to_string();
+    }
+
+    let mut parts = vec![i18n::connection_label(dev.connection, lang).to_string()];
     match dev.charging {
-        ChargingState::Charging => parts.push("заряжается".into()),
-        ChargingState::Full => parts.push("заряжено".into()),
+        ChargingState::Charging => parts.push(i18n::state_charging(lang).into()),
+        ChargingState::Full => parts.push(i18n::state_full(lang).into()),
         ChargingState::Discharging => {
             if dev.percent.is_some_and(|p| p <= cfg.low_threshold) {
-                parts.push("низкий заряд".into());
-            } else if cfg.show_telemetry {
-                if let Some(hrs) = dev.estimated_hours_left {
-                    parts.push(format!("~{hrs:.1} ч"));
-                }
+                parts.push(i18n::state_low_battery(lang).into());
+            } else if let Some(hrs) = dev.estimated_hours_left {
+                parts.push(i18n::state_hours_left(lang, hrs));
             }
         }
         ChargingState::Unknown => {}
-    }
-
-    if cfg.show_telemetry {
-        if let Some(mv) = dev.voltage_mv {
-            parts.push(format!("{:.2}V", mv as f32 / 1000.0));
-        }
-        parts.push(dev.source.clone());
     }
 
     parts.join("  ·  ")
@@ -871,7 +858,7 @@ impl eframe::App for WattPeekApp {
             });
 
         if self.show_close_modal {
-            self.render_close_modal(ctx, &pal, style);
+            self.render_close_modal(ctx, &pal, style, cfg.language);
         }
     }
 }
@@ -909,9 +896,10 @@ impl WattPeekApp {
 
             ui.add_space(4.0);
 
+            let lang = cfg.language;
             let (demo_text, demo_colors) = if cfg.demo_mode {
                 (
-                    "Демо: Вкл",
+                    i18n::demo_on(lang),
                     ButtonColors {
                         bg: Color32::from_rgb(66, 52, 24),
                         hover: Color32::from_rgb(84, 65, 28),
@@ -921,7 +909,7 @@ impl WattPeekApp {
                 )
             } else {
                 (
-                    "Демо: Выкл",
+                    i18n::demo_off(lang),
                     ButtonColors {
                         fg: pal.muted,
                         ..ButtonColors::neutral(pal)
@@ -930,7 +918,7 @@ impl WattPeekApp {
             };
 
             let demo_btn = action_pill_button(ui, style, demo_text, demo_colors, None)
-                .on_hover_text("Тестовые устройства для просмотра интерфейса без реальных гаджетов");
+                .on_hover_text(i18n::demo_tooltip(lang));
             if demo_btn.clicked() {
                 self.client.update_config(|c| c.demo_mode = !c.demo_mode);
             }
@@ -943,8 +931,15 @@ impl WattPeekApp {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if header_icon_button(ui, pal, style, HeaderIcon::Close, false, "Свернуть или закрыть")
-                    .clicked()
+                if header_icon_button(
+                    ui,
+                    pal,
+                    style,
+                    HeaderIcon::Close,
+                    false,
+                    i18n::tooltip_close(lang),
+                )
+                .clicked()
                 {
                     self.show_close_modal = true;
                 }
@@ -954,14 +949,21 @@ impl WattPeekApp {
                     style,
                     HeaderIcon::Settings,
                     self.show_settings,
-                    "Настройки",
+                    i18n::tooltip_settings(lang),
                 )
                 .clicked()
                 {
                     self.show_settings = !self.show_settings;
                 }
-                if header_icon_button(ui, pal, style, HeaderIcon::Refresh, false, "Обновить устройства")
-                    .clicked()
+                if header_icon_button(
+                    ui,
+                    pal,
+                    style,
+                    HeaderIcon::Refresh,
+                    false,
+                    i18n::tooltip_refresh(lang),
+                )
+                .clicked()
                 {
                     self.client.send(ClientMsg::RefreshNow);
                 }
@@ -983,27 +985,56 @@ impl WattPeekApp {
         autostart_enabled: bool,
         diagnostics: &DiagnosticSnapshot,
     ) {
+        let lang = cfg.language;
         style.panel_frame(pal, false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
 
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(i18n::language_label(lang))
+                        .size(if style.compact_spacing { 11.5 } else { 12.0 })
+                        .color(pal.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x =
+                        if style.compact_spacing { 4.0 } else { 5.0 };
+                    for option in UiLanguage::ALL.into_iter().rev() {
+                        let selected = cfg.language == option;
+                        let colors = if selected {
+                            ButtonColors::primary(pal)
+                        } else {
+                            ButtonColors::neutral(pal)
+                        };
+                        if action_pill_button(ui, style, option.label(), colors, None).clicked() {
+                            self.client.update_config(|c| c.language = option);
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(2.0);
+
             let mut notify = cfg.notifications_enabled;
-            if toggle_switch(ui, pal, style, "Тихие уведомления о разряде", &mut notify) {
+            if toggle_switch(
+                ui,
+                pal,
+                style,
+                i18n::silent_notifications(lang),
+                &mut notify,
+            ) {
                 self.client
                     .update_config(|c| c.notifications_enabled = notify);
             }
             ui.label(
-                RichText::new(format!(
-                    "Приходят без звука в центр уведомлений при заряде ниже {}%.",
-                    cfg.low_threshold
-                ))
-                .size(10.5)
-                .color(pal.muted),
+                RichText::new(i18n::notifications_hint(lang, cfg.low_threshold))
+                    .size(10.5)
+                    .color(pal.muted),
             );
 
             ui.add_space(2.0);
 
             let mut tray_pct = cfg.tray_show_percent;
-            if toggle_switch(ui, pal, style, "Процент заряда в трее", &mut tray_pct) {
+            if toggle_switch(ui, pal, style, i18n::tray_percent(lang), &mut tray_pct) {
                 self.client
                     .update_config(|c| c.tray_show_percent = tray_pct);
             }
@@ -1011,12 +1042,12 @@ impl WattPeekApp {
             ui.add_space(2.0);
 
             let layout_title = if style.use_mono_labels {
-                RichText::new("ВИД ИНТЕРФЕЙСА (1–5)")
+                RichText::new(i18n::layout_header(lang, true))
                     .size(10.0)
                     .monospace()
                     .color(pal.muted)
             } else {
-                RichText::new("Вид интерфейса (1–5 внизу)")
+                RichText::new(i18n::layout_header(lang, false))
                     .size(11.0)
                     .color(pal.muted)
             };
@@ -1030,7 +1061,7 @@ impl WattPeekApp {
                     } else {
                         ButtonColors::neutral(pal)
                     };
-                    if action_pill_button(ui, style, layout.label_ru(), colors, None).clicked() {
+                    if action_pill_button(ui, style, layout.label(lang), colors, None).clicked() {
                         self.client.update_config(|c| c.layout = layout);
                     }
                 }
@@ -1039,7 +1070,7 @@ impl WattPeekApp {
             ui.add_space(2.0);
 
             let mut dev_mode = cfg.dev_mode;
-            if toggle_switch(ui, pal, style, "Режим разработчика", &mut dev_mode) {
+            if toggle_switch(ui, pal, style, i18n::dev_mode(lang), &mut dev_mode) {
                 self.client.update_config(|c| c.dev_mode = dev_mode);
             }
 
@@ -1051,7 +1082,7 @@ impl WattPeekApp {
                 }
                 style.panel_frame(pal, true).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
-                    let mut dev_hdr = RichText::new("НАСТРОЙКИ И ЭКСПЕРИМЕНТЫ")
+                    let mut dev_hdr = RichText::new(i18n::dev_section_header(lang))
                         .size(10.0)
                         .strong()
                         .color(pal.muted);
@@ -1060,7 +1091,7 @@ impl WattPeekApp {
                     }
                     ui.label(dev_hdr);
 
-                    ui.label(RichText::new("Цвет интерфейса").size(12.0).color(pal.text));
+                    ui.label(RichText::new(i18n::theme_label(lang)).size(12.0).color(pal.text));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                         let pill_w = ((ui.available_width() - 6.0) * 0.5).floor().max(110.0);
@@ -1117,7 +1148,7 @@ impl WattPeekApp {
                             p.text(
                                 Pos2::new(rect.left() + 24.0, rect.center().y),
                                 egui::Align2::LEFT_CENTER,
-                                theme.label_ru(),
+                                theme.label(lang),
                                 font,
                                 if selected { Color32::WHITE } else { pal.text },
                             );
@@ -1128,14 +1159,14 @@ impl WattPeekApp {
                     });
 
                     let mut auto = autostart_enabled;
-                    if toggle_switch(ui, pal, style, "Автозапуск при входе", &mut auto) {
+                    if toggle_switch(ui, pal, style, i18n::autostart(lang), &mut auto) {
                         self.client.set_autostart(auto);
                     }
 
                     let mut low_thresh = cfg.low_threshold;
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Порог уведомлений")
+                            RichText::new(i18n::alert_threshold(lang))
                                 .size(if style.compact_spacing { 11.5 } else { 12.0 })
                                 .color(pal.text),
                         );
@@ -1151,24 +1182,13 @@ impl WattPeekApp {
                     });
 
                     let mut show_names = cfg.show_device_names;
-                    if toggle_switch(ui, pal, style, "Названия моделей (эксп.)", &mut show_names) {
+                    if toggle_switch(ui, pal, style, i18n::exp_model_names(lang), &mut show_names) {
                         self.client
                             .update_config(|c| c.show_device_names = show_names);
                     }
 
-                    let mut show_tel = cfg.show_telemetry;
-                    if toggle_switch(
-                        ui,
-                        pal,
-                        style,
-                        "Вольтаж и источник (эксп.)",
-                        &mut show_tel,
-                    ) {
-                        self.client.update_config(|c| c.show_telemetry = show_tel);
-                    }
-
                     let mut fast = cfg.fast_polling;
-                    if toggle_switch(ui, pal, style, "Быстрый опрос 5 сек (эксп.)", &mut fast) {
+                    if toggle_switch(ui, pal, style, i18n::exp_fast_polling(lang), &mut fast) {
                         self.client.update_config(|c| c.fast_polling = fast);
                     }
 
@@ -1177,14 +1197,14 @@ impl WattPeekApp {
                         ui,
                         pal,
                         style,
-                        "Диагностика устройств (эксп.)",
+                        i18n::exp_diagnostics(lang),
                         &mut show_diag,
                     ) {
                         self.show_diagnostics = show_diag;
                     }
 
                     if self.show_diagnostics {
-                        self.render_diagnostics(ui, pal, style, diagnostics);
+                        self.render_diagnostics(ui, pal, style, lang, diagnostics);
                     }
                 });
             }
@@ -1194,7 +1214,7 @@ impl WattPeekApp {
                 if action_pill_button(
                     ui,
                     style,
-                    "Показать скрытые устройства",
+                    i18n::show_hidden_devices(lang),
                     ButtonColors::neutral(pal),
                     Some(ui.available_width()),
                 )
@@ -1211,12 +1231,13 @@ impl WattPeekApp {
         ui: &mut egui::Ui,
         pal: &ThemePalette,
         style: LayoutStyle,
+        lang: UiLanguage,
         diag: &DiagnosticSnapshot,
     ) {
         style.panel_frame(pal, false).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("ПРОВАЙДЕРЫ")
+                    RichText::new(i18n::diag_providers(lang))
                         .size(9.5)
                         .strong()
                         .color(pal.muted),
@@ -1228,9 +1249,9 @@ impl WattPeekApp {
                         .map(|until| now < until)
                         .unwrap_or(false);
                     let btn_text = if copied {
-                        "Скопировано"
+                        i18n::diag_copied(lang)
                     } else {
-                        "Копировать отчёт"
+                        i18n::diag_copy_report(lang)
                     };
                     if action_pill_button(
                         ui,
@@ -1250,7 +1271,7 @@ impl WattPeekApp {
             ui.add_space(4.0);
             if diag.providers.is_empty() {
                 ui.label(
-                    RichText::new("Сводка ещё не собрана (нажмите обновить).")
+                    RichText::new(i18n::diag_empty_summary(lang))
                         .size(10.0)
                         .color(pal.muted),
                 );
@@ -1273,7 +1294,7 @@ impl WattPeekApp {
             if !diag.probes.is_empty() {
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new(format!("ИНТЕРФЕЙСЫ ({})", diag.probes.len()))
+                    RichText::new(i18n::diag_interfaces(lang, diag.probes.len()))
                         .size(9.5)
                         .strong()
                         .color(pal.muted),
@@ -1308,7 +1329,7 @@ impl WattPeekApp {
                                 .color(pal.text),
                         );
                         ui.label(
-                            RichText::new(format!("· {}", probe.outcome.label_ru()))
+                            RichText::new(format!("· {}", probe.outcome.label(lang)))
                                 .size(9.5)
                                 .color(outcome_color),
                         );
@@ -1334,29 +1355,28 @@ impl WattPeekApp {
         devices: &[DeviceBattery],
         wrap_scroll: bool,
     ) {
+        let lang = cfg.language;
         let visible: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).collect();
         if visible.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(56.0);
                 ui.label(
-                    RichText::new("Беспроводные устройства не найдены")
+                    RichText::new(i18n::empty_devices_title(lang))
                         .size(13.5)
                         .strong()
                         .color(pal.text),
                 );
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(
-                        "Подключите наушники, мышь или клавиатуру,\nлибо включите демо-режим в шапке.",
-                    )
-                    .size(11.5)
-                    .color(pal.muted),
+                    RichText::new(i18n::empty_devices_hint(lang))
+                        .size(11.5)
+                        .color(pal.muted),
                 );
                 ui.add_space(16.0);
                 if action_pill_button(
                     ui,
                     style,
-                    "Включить демо-режим",
+                    i18n::enable_demo_mode(lang),
                     ButtonColors::neutral(pal),
                     None,
                 )
@@ -1434,6 +1454,7 @@ impl WattPeekApp {
         &mut self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,
+        lang: UiLanguage,
         dev: &DeviceBattery,
         font_size: f32,
         strong: bool,
@@ -1463,7 +1484,7 @@ impl WattPeekApp {
             let name_resp = ui
                 .add(egui::Label::new(rt).truncate().sense(Sense::click()))
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Нажмите, чтобы задать своё имя");
+                .on_hover_text(i18n::click_to_rename(lang));
             if name_resp.clicked() {
                 self.editing_id = Some(dev.id.clone());
                 self.editing_buf = dev.display_name().to_string();
@@ -1477,12 +1498,13 @@ impl WattPeekApp {
         cfg: &AppConfig,
         dev: &DeviceBattery,
     ) {
+        let lang = cfg.language;
         resp.context_menu(|ui| {
             let is_tray_pinned = cfg.tray_device_id.as_deref() == Some(dev.id.as_str());
             let pin_label = if is_tray_pinned {
-                "Автовыбор устройства в трее"
+                i18n::ctx_auto_tray(lang)
             } else {
-                "Показывать в трее"
+                i18n::ctx_show_in_tray(lang)
             };
             if ui.button(pin_label).clicked() {
                 let id = dev.id.clone();
@@ -1491,12 +1513,12 @@ impl WattPeekApp {
                 });
                 ui.close_menu();
             }
-            if ui.button("Переименовать").clicked() {
+            if ui.button(i18n::ctx_rename(lang)).clicked() {
                 self.editing_id = Some(dev.id.clone());
                 self.editing_buf = dev.display_name().to_string();
                 ui.close_menu();
             }
-            if ui.button("Скрыть устройство").clicked() {
+            if ui.button(i18n::ctx_hide_device(lang)).clicked() {
                 let id = dev.id.clone();
                 self.client.update_config(|c| {
                     c.hidden_devices.insert(id);
@@ -1532,7 +1554,7 @@ impl WattPeekApp {
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.set_width((ui.available_width() - 68.0).max(110.0));
-                        self.render_device_name_field(ui, pal, dev, 14.0, true);
+                        self.render_device_name_field(ui, pal, cfg.language, dev, 14.0, true);
                         ui.label(RichText::new(subtitle).size(10.5).color(pal.muted));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1591,7 +1613,7 @@ impl WattPeekApp {
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
                         ui.set_width((ui.available_width() - 78.0).max(110.0));
-                        self.render_device_name_field(ui, pal, dev, 15.0, false);
+                        self.render_device_name_field(ui, pal, cfg.language, dev, 15.0, false);
                         ui.label(RichText::new(subtitle).size(10.5).color(pal.muted));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1650,7 +1672,7 @@ impl WattPeekApp {
                     ui.add_space(4.0);
                     ui.scope(|ui| {
                         ui.set_width((ui.available_width() - 138.0).max(80.0));
-                        self.render_device_name_field(ui, pal, dev, 12.5, true);
+                        self.render_device_name_field(ui, pal, cfg.language, dev, 12.5, true);
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
@@ -1739,7 +1761,7 @@ impl WattPeekApp {
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.set_width((ui.available_width() - 68.0).max(100.0));
-                        self.render_device_name_field(ui, pal, dev, 14.0, true);
+                        self.render_device_name_field(ui, pal, cfg.language, dev, 14.0, true);
                         ui.label(RichText::new(subtitle).size(10.5).color(pal.muted));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1802,7 +1824,7 @@ impl WattPeekApp {
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.set_width((ui.available_width() - 78.0).max(100.0));
-                        self.render_device_name_field(ui, pal, dev, 13.5, true);
+                        self.render_device_name_field(ui, pal, cfg.language, dev, 13.5, true);
                         ui.label(
                             RichText::new(subtitle)
                                 .size(9.0)
@@ -1856,10 +1878,10 @@ impl WattPeekApp {
         cfg: &AppConfig,
         devices: &[DeviceBattery],
     ) {
+        let lang = cfg.language;
         let count = devices.iter().filter(|d| !d.hidden).count();
-        let mode_tag = if cfg.dev_mode { " · DEV" } else { "" };
         ui.horizontal(|ui| {
-            let mut count_rt = RichText::new(format!("Устройств: {count}{mode_tag}"))
+            let mut count_rt = RichText::new(i18n::footer_devices_count(lang, count, cfg.dev_mode))
                 .size(10.5)
                 .color(pal.muted);
             if style.use_mono_labels {
@@ -1906,7 +1928,7 @@ impl WattPeekApp {
                     );
                     if resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(layout.label_ru())
+                        .on_hover_text(layout.label(lang))
                         .clicked()
                     {
                         self.client.update_config(|c| c.layout = layout);
@@ -1921,6 +1943,7 @@ impl WattPeekApp {
         ctx: &egui::Context,
         pal: &ThemePalette,
         style: LayoutStyle,
+        lang: UiLanguage,
     ) {
         let screen = ctx.screen_rect();
         egui::Area::new(egui::Id::new("close_confirm_modal"))
@@ -1956,14 +1979,14 @@ impl WattPeekApp {
                         .show(ui, |ui| {
                             ui.vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new("Скрыть или завершить?")
+                                    RichText::new(i18n::close_modal_title(lang))
                                         .size(14.5)
                                         .strong()
                                         .color(pal.text),
                                 );
                                 ui.add_space(6.0);
                                 ui.label(
-                                    RichText::new("В трее приложение продолжит следить за зарядом.")
+                                    RichText::new(i18n::close_modal_desc(lang))
                                         .size(11.0)
                                         .color(pal.muted),
                                 );
@@ -1974,7 +1997,7 @@ impl WattPeekApp {
                                     if action_pill_button(
                                         &mut cols[0],
                                         style,
-                                        "Свернуть в трей",
+                                        i18n::minimize_to_tray(lang),
                                         ButtonColors::primary(pal),
                                         Some(w),
                                     )
@@ -1989,7 +2012,7 @@ impl WattPeekApp {
                                     if action_pill_button(
                                         &mut cols[1],
                                         style,
-                                        "Завершить",
+                                        i18n::exit_app(lang),
                                         ButtonColors {
                                             bg: Color32::from_rgb(74, 34, 44),
                                             hover: Color32::from_rgb(98, 42, 54),
