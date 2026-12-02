@@ -78,6 +78,80 @@ fn init_logging(is_hud: bool) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn configure_windows_wgpu(native_options: &mut eframe::NativeOptions) {
+    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+    use std::sync::Arc;
+
+    let mut setup = WgpuSetupCreateNew::default();
+    setup.instance_descriptor.backends =
+        wgpu::Backends::DX12 | wgpu::Backends::VULKAN | wgpu::Backends::GL;
+    setup.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+        for a in adapters {
+            let info = a.get_info();
+            let compat = match surface {
+                Some(s) => a.is_surface_supported(s),
+                None => true,
+            };
+            tracing::info!(
+                "wgpu adapter: name={:?}, backend={:?}, type={:?}, surface_ok={}",
+                info.name,
+                info.backend,
+                info.device_type,
+                compat
+            );
+        }
+
+        let is_compat = |a: &wgpu::Adapter| match surface {
+            Some(s) => a.is_surface_supported(s),
+            None => true,
+        };
+
+        if let Some(hw) = adapters.iter().find(|a| {
+            is_compat(a)
+                && matches!(
+                    a.get_info().device_type,
+                    wgpu::DeviceType::DiscreteGpu
+                        | wgpu::DeviceType::IntegratedGpu
+                        | wgpu::DeviceType::VirtualGpu
+                )
+        }) {
+            tracing::info!("Selected hardware wgpu adapter: {:?}", hw.get_info().name);
+            return Ok(hw.clone());
+        }
+
+        if let Some(fallback) = adapters.iter().find(|a| is_compat(a)) {
+            tracing::info!(
+                "Selected fallback wgpu adapter: {:?} ({:?})",
+                fallback.get_info().name,
+                fallback.get_info().backend
+            );
+            return Ok(fallback.clone());
+        }
+
+        Err("No compatible wgpu adapter found (checked DX12/WARP, Vulkan, GL)".to_string())
+    }));
+    native_options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
+}
+
+#[cfg(target_os = "windows")]
+fn show_windows_error_box(msg: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let text: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
+    let caption: Vec<u16> = "WattPeek — ошибка запуска окна"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
 fn run_hud_process(port: u16) -> eframe::Result<()> {
     tracing::info!(
         "HUD process starting (pid={}) -> 127.0.0.1:{port}",
@@ -106,11 +180,14 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
 
-    let native_options = eframe::NativeOptions {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut native_options = eframe::NativeOptions {
         viewport,
         centered: true,
         ..Default::default()
     };
+    #[cfg(target_os = "windows")]
+    configure_windows_wgpu(&mut native_options);
 
     let res = eframe::run_native(
         "WattPeek",
@@ -125,6 +202,11 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
     );
     if let Err(ref err) = res {
         tracing::error!("eframe::run_native exited with error: {err:?}");
+        #[cfg(target_os = "windows")]
+        show_windows_error_box(&format!(
+            "Не удалось открыть окно WattPeek:\n{err:?}\n\nПодробности в логе:\n{}",
+            log_file_path().display()
+        ));
     } else {
         tracing::info!("eframe::run_native exited cleanly");
     }

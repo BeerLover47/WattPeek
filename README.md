@@ -1,4 +1,4 @@
-# WattPeek `0.1.3 Beta`
+# WattPeek `0.1.31 Beta`
 
 Кроссплатформенный монитор заряда беспроводных и USB-устройств (наушники, TWS, мыши, клавиатуры, геймпады) на Rust для **Windows** и **Ubuntu (Linux)**.
 
@@ -10,7 +10,7 @@
 
 - **Windows:** `WattPeek-windows-x64.exe` — автономный файл, запускается двойным кликом (Rust и Visual C++ Redistributable не требуются).
 - **Ubuntu / Debian:**
-  - `wattpeek_0.1.3-beta_amd64.deb` — установка одной командой (сразу ставит программу, ярлык в меню, иконку и `udev`-правила для USB-донглов):
+  - `wattpeek_0.1.31-beta_amd64.deb` — установка одной командой (сразу ставит программу, ярлык в меню, иконку и `udev`-правила для USB-донглов):
     ```bash
     sudo apt install ./wattpeek_*.deb
     ```
