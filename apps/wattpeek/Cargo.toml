@@ -9,7 +9,7 @@ battmon-providers-hid = { path = "../../crates/providers-hid" }
 battmon-providers-linux = { path = "../../crates/providers-linux" }
 battmon-providers-windows = { path = "../../crates/providers-windows" }
 dirs = "6.0"
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wayland", "x11"] }
 egui = "0.31"
 notify-rust = "4"
 serde = { version = "1.0", features = ["derive"] }
@@ -18,9 +18,13 @@ tokio = { version = "1.43", features = ["rt-multi-thread", "sync", "time", "macr
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", features = ["ayatana"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["wgpu"] }
 tray-icon = "0.21"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
