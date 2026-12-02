@@ -1,42 +1,58 @@
-# WattPeek
+# WattPeek `0.1.0 Beta`
 
 Кроссплатформенный монитор заряда беспроводных и USB-устройств (наушники, TWS, мыши, клавиатуры, геймпады) на Rust для **Windows** и **Ubuntu (Linux)**.
+
+---
+
+## Скачать готовую сборку (без установки Rust)
+
+Перейдите в раздел **[Releases](https://github.com/BeerLover47/WattPeek/releases)** и скачайте файл для вашей системы:
+
+- **Windows:** `WattPeek-windows-x64.exe` — автономный файл, запускается двойным кликом (Rust и Visual C++ Redistributable не требуются).
+- **Ubuntu / Debian:**
+  - `wattpeek_0.1.0_amd64.deb` — установка одной командой (сразу ставит программу, ярлык в меню, иконку и `udev`-правила для USB-донглов):
+    ```bash
+    sudo apt install ./wattpeek_0.1.0_amd64.deb
+    ```
+  - либо переносимый архив `WattPeek-linux-x64.tar.gz`.
+
+---
 
 ## Структура репозитория
 - `windows/` — быстрый запуск на Windows ([WattPeek.bat](windows/WattPeek.bat))
 - `linux/` — запуск и системная интеграция на Linux ([start.sh](linux/start.sh), udev-правила и `.desktop`)
-- `apps/wattpeek/` — интерфейс (5 стилей), трей и фоновый демон
+- `apps/wattpeek/` — интерфейс (5 стилей, 10 цветовых тем), трей и фоновый демон
 - `crates/` — ядро и провайдеры (`core`, `providers-hid`, `providers-windows`, `providers-linux`)
 
 ---
 
-## Быстрый запуск на Windows
+## Сборка из исходников (для разработчиков)
 
-### Требования
-- [Rust](https://rustup.rs/) (`cargo`, стабильная версия) — нужен только для первой сборки из исходников
+### Windows
+
+#### Требования
+- [Rust](https://rustup.rs/) (`cargo`, стабильная версия)
 - MSVC Build Tools (через Visual Studio Installer с компонентом *Разработка классических приложений на C++*)
 
-### Запуск
-1. Клонируйте или скачайте репозиторий:
+#### Запуск
+1. Клонируйте репозиторий:
    ```powershell
    git clone https://github.com/BeerLover47/WattPeek.git
    cd WattPeek
    ```
-2. Откройте папку **`windows/`** и запустите **`WattPeek.bat`** (двойным кликом или из терминала):
+2. Запустите **`windows\WattPeek.bat`** (двойным кликом или из терминала):
    ```powershell
    .\windows\WattPeek.bat
    ```
-   Скрипт сам соберёт release-версию при первом запуске (если `target\release\wattpeek.exe` ещё нет) и запустит приложение без окна консоли. При следующих запусках сразу откроет готовый бинарник.
+   При первом запуске скрипт сам соберёт `target\release\wattpeek.exe` и запустит приложение без окна консоли. При следующих запусках сразу откроет готовый бинарник.
 
----
+### Ubuntu (Linux)
 
-## Быстрый запуск на Ubuntu (Linux)
+#### Требования
+- [Rust](https://rustup.rs/) (`cargo`, стабильная версия)
 
-### Требования
-- [Rust](https://rustup.rs/) (`cargo`, стабильная версия) — нужен для первой сборки
-
-### Запуск
-1. Клонируйте репозиторий и дайте права на запуск скрипту (один раз):
+#### Запуск
+1. Клонируйте репозиторий и выдайте права на запуск (один раз):
    ```bash
    git clone https://github.com/BeerLover47/WattPeek.git
    cd WattPeek
@@ -48,7 +64,7 @@
    ```
    При первом запуске скрипт соберёт `target/release/wattpeek` и запустит приложение в фоне.
 
-### Доступ к USB-донглам без `root` и ярлык (по желанию)
+#### Доступ к USB-донглам без `root` и ярлык (по желанию)
 ```bash
 sudo cp linux/60-wattpeek-hid.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
