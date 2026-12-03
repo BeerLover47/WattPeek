@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -34,6 +35,7 @@ pub enum ServerMsg {
     Snapshot(Box<SnapshotDto>),
     CloseHud,
     FocusHud,
+    EnterMiniMode,
 }
 
 pub fn daemon_port_file() -> PathBuf {
@@ -74,6 +76,8 @@ pub struct HudClient {
     writer: Mutex<TcpStream>,
     snapshot: RwLock<SnapshotDto>,
     ctx: Mutex<Option<egui::Context>>,
+    restore_full_hud: AtomicBool,
+    enter_mini_mode: AtomicBool,
 }
 
 impl HudClient {
@@ -90,6 +94,8 @@ impl HudClient {
                 diagnostics: DiagnosticSnapshot::default(),
             }),
             ctx: Mutex::new(None),
+            restore_full_hud: AtomicBool::new(false),
+            enter_mini_mode: AtomicBool::new(false),
         });
 
         let c_reader = client.clone();
@@ -117,12 +123,20 @@ impl HudClient {
                         std::process::exit(0);
                     }
                     ServerMsg::FocusHud => {
+                        c_reader.restore_full_hud.store(true, Ordering::SeqCst);
+                        c_reader.enter_mini_mode.store(false, Ordering::SeqCst);
                         if let Ok(guard) = c_reader.ctx.lock() {
                             if let Some(ctx) = guard.as_ref() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(false));
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                                 ctx.request_repaint();
                             }
                         }
+                    }
+                    ServerMsg::EnterMiniMode => {
+                        c_reader.enter_mini_mode.store(true, Ordering::SeqCst);
+                        c_reader.restore_full_hud.store(false, Ordering::SeqCst);
+                        c_reader.request_repaint();
                     }
                 }
             }
@@ -138,6 +152,14 @@ impl HudClient {
         if let Ok(mut guard) = self.ctx.lock() {
             *guard = Some(ctx);
         }
+    }
+
+    pub fn take_restore_full_hud(&self) -> bool {
+        self.restore_full_hud.swap(false, Ordering::SeqCst)
+    }
+
+    pub fn take_enter_mini_mode(&self) -> bool {
+        self.enter_mini_mode.swap(false, Ordering::SeqCst)
     }
 
     fn request_repaint(&self) {

@@ -126,11 +126,7 @@ impl DaemonBackend {
         false
     }
 
-    pub fn show_hud(&self) {
-        if self.is_hud_open() {
-            let _ = self.server_tx.send(ServerMsg::FocusHud);
-            return;
-        }
+    fn spawn_hud_process(&self) {
         let port = *self.ipc_port.lock().unwrap();
         if port == 0 {
             return;
@@ -152,6 +148,37 @@ impl DaemonBackend {
         }
     }
 
+    pub fn show_hud(&self) {
+        if self.config_snapshot().mini_mode {
+            self.update_config(|c| c.mini_mode = false);
+        }
+        if self.is_hud_open() {
+            let _ = self.server_tx.send(ServerMsg::FocusHud);
+            self.tray_wake.notify_one();
+            return;
+        }
+        self.spawn_hud_process();
+    }
+
+    pub fn show_overlay(&self) {
+        if !self.config_snapshot().mini_mode {
+            self.update_config(|c| c.mini_mode = true);
+        }
+        if self.is_hud_open() {
+            let _ = self.server_tx.send(ServerMsg::EnterMiniMode);
+            self.tray_wake.notify_one();
+            return;
+        }
+        self.spawn_hud_process();
+    }
+
+    pub fn hide_overlay(&self) {
+        if self.config_snapshot().mini_mode {
+            self.update_config(|c| c.mini_mode = false);
+        }
+        self.hide_hud();
+    }
+
     pub fn hide_hud(&self) {
         let _ = self.server_tx.send(ServerMsg::CloseHud);
         if let Ok(mut guard) = self.hud_child.lock() {
@@ -169,10 +196,22 @@ impl DaemonBackend {
     }
 
     pub fn toggle_hud(&self) {
-        if self.is_hud_open() {
+        let is_open = self.is_hud_open();
+        let in_mini = self.config_snapshot().mini_mode;
+        if is_open && !in_mini {
             self.hide_hud();
         } else {
             self.show_hud();
+        }
+    }
+
+    pub fn toggle_overlay(&self) {
+        let is_open = self.is_hud_open();
+        let in_mini = self.config_snapshot().mini_mode;
+        if is_open && in_mini {
+            self.hide_overlay();
+        } else {
+            self.show_overlay();
         }
     }
 

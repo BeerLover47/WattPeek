@@ -37,6 +37,54 @@ pub fn tooltip_refresh(lang: UiLanguage) -> &'static str {
     tr(lang, "Refresh devices", "Обновить устройства")
 }
 
+pub fn back_button(lang: UiLanguage) -> &'static str {
+    tr(lang, "← Back", "← Назад")
+}
+
+pub fn tooltip_mini_bar(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Mini-bar overlay (click-through, game-safe)",
+        "Мини-полоска оверлей (пропускает мышь, безопасно для игр)",
+    )
+}
+
+pub fn mini_empty(lang: UiLanguage) -> &'static str {
+    tr(lang, "No devices", "Нет устройств")
+}
+
+pub fn overlay_section_header(lang: UiLanguage, mono: bool) -> &'static str {
+    if mono {
+        tr(lang, "MINI-BAR OVERLAY", "МИНИ-ПОЛОСКА (ОВЕРЛЕЙ)")
+    } else {
+        tr(lang, "Mini-bar overlay position", "Позиция мини-полоски (оверлей)")
+    }
+}
+
+pub fn overlay_move_manually(lang: UiLanguage) -> &'static str {
+    tr(lang, "Move manually", "Переместить вручную")
+}
+
+pub fn overlay_launch(lang: UiLanguage) -> &'static str {
+    tr(lang, "Launch overlay", "Включить оверлей")
+}
+
+pub fn overlay_lock_tooltip(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Lock position & enable click-through (Enter)",
+        "Зафиксировать позицию и пропуск мыши (Enter)",
+    )
+}
+
+pub fn overlay_hint(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Passes mouse clicks through (safe in games). Click WattPeek in tray to restore the HUD.",
+        "Пропускает клики мыши (не мешает в играх). Чтобы вернуть окно — кликните по WattPeek в трее.",
+    )
+}
+
 // Settings
 pub fn language_label(lang: UiLanguage) -> &'static str {
     tr(lang, "Language", "Язык")
@@ -59,14 +107,6 @@ pub fn notifications_hint(lang: UiLanguage, threshold: u8) -> String {
 
 pub fn tray_percent(lang: UiLanguage) -> &'static str {
     tr(lang, "Battery % in tray", "Процент заряда в трее")
-}
-
-pub fn layout_header(lang: UiLanguage, mono: bool) -> &'static str {
-    if mono {
-        tr(lang, "INTERFACE LAYOUT (1–5)", "ВИД ИНТЕРФЕЙСА (1–5)")
-    } else {
-        tr(lang, "Interface layout (1–5 below)", "Вид интерфейса (1–5 внизу)")
-    }
 }
 
 pub fn dev_mode(lang: UiLanguage) -> &'static str {
@@ -168,33 +208,6 @@ pub fn connection_label(kind: ConnectionKind, lang: UiLanguage) -> &'static str 
     }
 }
 
-pub fn state_charging(lang: UiLanguage) -> &'static str {
-    tr(lang, "Charging", "заряжается")
-}
-
-pub fn state_full(lang: UiLanguage) -> &'static str {
-    tr(lang, "Full", "заряжено")
-}
-
-pub fn state_low_battery(lang: UiLanguage) -> &'static str {
-    tr(lang, "Low battery", "низкий заряд")
-}
-
-pub fn state_hours_left(lang: UiLanguage, hours: f32) -> String {
-    match lang {
-        UiLanguage::En => format!("~{hours:.1} h"),
-        UiLanguage::Ru => format!("~{hours:.1} ч"),
-    }
-}
-
-pub fn connected_no_battery_data(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "Connected · no battery data",
-        "Подключён · нет данных о заряде",
-    )
-}
-
 pub fn click_to_rename(lang: UiLanguage) -> &'static str {
     tr(lang, "Click to rename", "Нажмите, чтобы задать своё имя")
 }
@@ -260,6 +273,14 @@ pub fn tray_charging(lang: UiLanguage) -> &'static str {
 
 pub fn tray_hide_to_tray(lang: UiLanguage) -> &'static str {
     tr(lang, "Hide to tray", "Скрыть в трей")
+}
+
+pub fn tray_show_overlay(lang: UiLanguage) -> &'static str {
+    tr(lang, "Show overlay", "Показать оверлей")
+}
+
+pub fn tray_hide_overlay(lang: UiLanguage) -> &'static str {
+    tr(lang, "Hide overlay", "Скрыть оверлей")
 }
 
 pub fn tray_show_window(lang: UiLanguage) -> &'static str {

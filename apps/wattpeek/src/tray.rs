@@ -533,6 +533,8 @@ mod platform {
             let lang = snap.config.language;
             let demo_active = snap.config.demo_mode;
             let hud_open = self.backend.is_hud_open();
+            let main_hud_open = hud_open && !snap.config.mini_mode;
+            let overlay_open = hud_open && snap.config.mini_mode;
 
             let mut items: Vec<MenuItem<Self>> = Vec::new();
             let visible_devs: Vec<&DeviceBattery> =
@@ -568,13 +570,27 @@ mod platform {
 
             items.push(
                 StandardItem {
-                    label: if hud_open {
+                    label: if main_hud_open {
                         i18n::tray_hide_to_tray(lang).into()
                     } else {
                         i18n::tray_show_window(lang).into()
                     },
                     activate: Box::new(|this: &mut Self| {
                         this.backend.toggle_hud();
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            items.push(
+                StandardItem {
+                    label: if overlay_open {
+                        i18n::tray_hide_overlay(lang).into()
+                    } else {
+                        i18n::tray_show_overlay(lang).into()
+                    },
+                    activate: Box::new(|this: &mut Self| {
+                        this.backend.toggle_overlay();
                     }),
                     ..Default::default()
                 }
@@ -662,6 +678,7 @@ mod platform {
     fn build_windows_menu(
         devices: &[DeviceBattery],
         hud_open: bool,
+        mini_mode: bool,
         demo_active: bool,
         lang: UiLanguage,
     ) -> (Menu, Vec<String>) {
@@ -683,11 +700,19 @@ mod platform {
             }
         }
 
+        let main_hud_open = hud_open && !mini_mode;
+        let overlay_open = hud_open && mini_mode;
+
         let sep1 = PredefinedMenuItem::separator();
-        let toggle_label = if hud_open {
+        let toggle_label = if main_hud_open {
             i18n::tray_hide_to_tray(lang)
         } else {
             i18n::tray_show_window(lang)
+        };
+        let overlay_label = if overlay_open {
+            i18n::tray_hide_overlay(lang)
+        } else {
+            i18n::tray_show_overlay(lang)
         };
         let refresh_label = i18n::tray_refresh_now(lang);
         let demo_label = if demo_active {
@@ -697,16 +722,18 @@ mod platform {
         };
         let exit_label = i18n::tray_exit(lang);
         sig.push(toggle_label.to_string());
+        sig.push(overlay_label.to_string());
         sig.push(refresh_label.to_string());
         sig.push(demo_label.to_string());
         sig.push(exit_label.to_string());
 
         let show = MenuItem::with_id("toggle", toggle_label, true, None);
+        let overlay = MenuItem::with_id("toggle_overlay", overlay_label, true, None);
         let refresh = MenuItem::with_id("refresh", refresh_label, true, None);
         let demo = MenuItem::with_id("demo", demo_label, true, None);
         let sep2 = PredefinedMenuItem::separator();
         let quit = MenuItem::with_id("quit", exit_label, true, None);
-        let _ = menu.append_items(&[&sep1, &show, &refresh, &demo, &sep2, &quit]);
+        let _ = menu.append_items(&[&sep1, &show, &overlay, &refresh, &demo, &sep2, &quit]);
 
         (menu, sig)
     }
@@ -738,6 +765,7 @@ mod platform {
         let (menu, menu_sig) = build_windows_menu(
             &snap.devices,
             backend.is_hud_open(),
+            snap.config.mini_mode,
             snap.config.demo_mode,
             lang,
         );
@@ -755,6 +783,7 @@ mod platform {
             MenuEvent::set_event_handler(Some(move |ev: MenuEvent| match ev.id.0.as_str() {
                 "show_hud" => b_menu.show_hud(),
                 "toggle" => b_menu.toggle_hud(),
+                "toggle_overlay" => b_menu.toggle_overlay(),
                 "refresh" => b_menu.trigger_refresh(),
                 "demo" => b_menu.update_config(|c| c.demo_mode = !c.demo_mode),
                 "quit" => b_menu.quit_all(),
@@ -768,6 +797,7 @@ mod platform {
             let (initial_menu, mut last_menu_sig) = build_windows_menu(
                 &snap.devices,
                 backend.is_hud_open(),
+                snap.config.mini_mode,
                 snap.config.demo_mode,
                 lang,
             );

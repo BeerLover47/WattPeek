@@ -1,6 +1,6 @@
 🇬🇧 **English** | [🇷🇺 Русский](README.ru.md)
 
-# WattPeek `0.1.4 Beta`
+# WattPeek `0.1.5 Beta`
 
 Cross-platform battery monitor for wireless and USB devices (headsets, TWS earbuds, mice, keyboards, gamepads) written in Rust for **Windows** and **Ubuntu (Linux)**.
 
@@ -12,7 +12,7 @@ Visit **[Releases](https://github.com/BeerLover47/WattPeek/releases)** and downl
 
 - **Windows:** `WattPeek-windows-x64.zip` — extract the archive and run `WattPeek.exe` (Rust and Visual C++ Redistributable are not required).
 - **Ubuntu / Debian:**
-  - `wattpeek_0.1.4-beta_amd64.deb` — one-command installation (installs the application, app menu shortcut, icon, and `udev` rules for USB dongles):
+  - `wattpeek_0.1.5-beta_amd64.deb` — one-command installation (installs the application, app menu shortcut, icon, and `udev` rules for USB dongles):
     ```bash
     sudo apt install ./wattpeek_*.deb
     ```
@@ -24,7 +24,7 @@ Visit **[Releases](https://github.com/BeerLover47/WattPeek/releases)** and downl
 
 - `windows/` — quick launch script for Windows ([`WattPeek.bat`](windows/WattPeek.bat))
 - `linux/` — launcher and Linux desktop integration ([`start.sh`](linux/start.sh), `udev` rules, and `.desktop` entry)
-- `apps/wattpeek/` — UI (5 layouts, 10 color themes, English / Russian localization), system tray, and background daemon
+- `apps/wattpeek/` — UI (2×2 Ring Tiles HUD, semi-transparent click-through Floating Mini-Bar, 10 color themes, English / Russian localization), system tray, and background daemon
 - `crates/` — core engine and device providers (`core`, `providers-hid`, `providers-windows`, `providers-linux`)
 
 ---
@@ -112,6 +112,7 @@ Both `windows/WattPeek.bat` and `linux/start.sh` forward command-line arguments 
 
 ## UI Customization & Diagnostics
 
-- Switch between **5 HUD layouts** (using keys **`1–5`** at the bottom of the window or in Settings) and **10 color themes** in Developer Mode.
+- Unified **2×2 Ring Tiles** HUD with circular progress rings, fitting up to 6 devices cleanly without scrolling (and smooth scrolling for 7+ devices), plus **10 color themes** in Developer Mode.
+- Toggle the **Floating Mini-Bar** from the HUD header for a semi-transparent, click-through always-on-top battery strip with **6 screen anchor presets** (`↖ ↑ ↗` / `↙ ↓ ↘`) and **free manual drag** placement in **Settings** (click WattPeek in the system tray to restore the full HUD).
 - Choose your preferred interface language (**English / Русский**) in **Settings**.
 - If your 2.4 GHz dongle or gamepad is not yet supported, open **Developer Mode → Device Diagnostics (Exp.)** or run `wattpeek --diag` to inspect `VID/PID` details and copy a diagnostic report.

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.1.5-beta] - 2026-12-03
+
+### Added
+- **Floating Mini-Bar (Always-on-Top click-through overlay)** — semi-transparent, click-through Always-on-Top overlay strip (`MousePassthrough`, safe for games — never captures mouse clicks) displaying per-device category icons and color-coded percentages separated by clean dividers, with 6 screen anchor presets (`↖ ↑ ↗` / `↙ ↓ ↘`) plus free manual drag placement (`Move manually` -> `✓` to lock custom coordinates) in Settings; click WattPeek in the system tray to restore the full HUD.
+
+### Changed
+- **Unified 2×2 Ring Tiles HUD** — replaced the 6 separate layout presets with a single unified **2×2 Ring Tiles** grid featuring circular progress rings around each device category icon, fitting up to 6 devices cleanly without scrolling (with smooth scroll for 7+ devices).
+- **Dedicated Settings screen** — opening Settings now shows a clean standalone screen with a `← Back` / `← Назад` header button and `Esc` keyboard shortcut instead of stacking the device list below.
+
+### Fixed
+- **Smooth interpolated scrolling** — added `SmoothScrollState` to eliminate choppy mouse-wheel scrolling in Settings and the device list.
+
 ## [v0.1.4-beta] - 2026-12-03
 
 ### Added
@@ -51,7 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HUD with 5 layouts, 10 color themes, system tray integration, background daemon, and `--tray` / `--diag` CLI flags.
 - Top-level launchers (`windows/WattPeek.bat`, `linux/start.sh`) and GitHub Actions release packaging (`.exe`, `.deb`, `.tar.gz`).
 
-[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.1.4-beta...HEAD
+[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.1.5-beta...HEAD
+[v0.1.5-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.4-beta...v0.1.5-beta
 [v0.1.4-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.31-beta...v0.1.4-beta
 [v0.1.31-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.3-beta...v0.1.31-beta
 [v0.1.3-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.2-beta...v0.1.3-beta

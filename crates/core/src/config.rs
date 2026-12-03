@@ -87,58 +87,76 @@ impl UiTheme {
     }
 }
 
-/// Selectable HUD interface layout presets.
+/// HUD interface layout (unified 2×2 tiles grid).
+/// Legacy layout values in older `config.json` files deserialize cleanly into `Tiles`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum UiLayout {
     #[default]
-    Flyout,
-    Minimal,
-    Compact,
-    Meter,
-    Studio,
+    #[serde(other)]
+    Tiles,
 }
 
-impl UiLayout {
-    pub const ALL: [UiLayout; 5] = [
-        UiLayout::Flyout,
-        UiLayout::Minimal,
-        UiLayout::Compact,
-        UiLayout::Meter,
-        UiLayout::Studio,
+/// Screen anchor preset (or custom dragged position) for the click-through Mini-Bar overlay.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayPosition {
+    TopLeft,
+    TopCenter,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+    Custom,
+}
+
+impl OverlayPosition {
+    pub const PRESETS_TOP: [OverlayPosition; 3] = [
+        OverlayPosition::TopLeft,
+        OverlayPosition::TopCenter,
+        OverlayPosition::TopRight,
     ];
 
-    pub fn short_num(self) -> &'static str {
+    pub const PRESETS_BOTTOM: [OverlayPosition; 3] = [
+        OverlayPosition::BottomLeft,
+        OverlayPosition::BottomCenter,
+        OverlayPosition::BottomRight,
+    ];
+
+    pub fn arrow(self) -> &'static str {
         match self {
-            Self::Flyout => "1",
-            Self::Minimal => "2",
-            Self::Compact => "3",
-            Self::Meter => "4",
-            Self::Studio => "5",
+            Self::TopLeft => "↖",
+            Self::TopCenter => "↑",
+            Self::TopRight => "↗",
+            Self::BottomLeft => "↙",
+            Self::BottomCenter => "↓",
+            Self::BottomRight => "↘",
+            Self::Custom => "✋",
         }
     }
 
     pub fn label(self, lang: UiLanguage) -> &'static str {
         match lang {
             UiLanguage::En => match self {
-                Self::Flyout => "1 · System",
-                Self::Minimal => "2 · Minimal",
-                Self::Compact => "3 · Compact",
-                Self::Meter => "4 · Meter",
-                Self::Studio => "5 · Studio",
+                Self::TopLeft => "Top left",
+                Self::TopCenter => "Top center",
+                Self::TopRight => "Top right",
+                Self::BottomLeft => "Bottom left",
+                Self::BottomCenter => "Bottom center",
+                Self::BottomRight => "Bottom right",
+                Self::Custom => "Custom position",
             },
             UiLanguage::Ru => match self {
-                Self::Flyout => "1 · Системный",
-                Self::Minimal => "2 · Минимал",
-                Self::Compact => "3 · Компакт",
-                Self::Meter => "4 · Шкала",
-                Self::Studio => "5 · Студия",
+                Self::TopLeft => "Сверху слева",
+                Self::TopCenter => "Сверху по центру",
+                Self::TopRight => "Сверху справа",
+                Self::BottomLeft => "Снизу слева",
+                Self::BottomCenter => "Снизу по центру",
+                Self::BottomRight => "Снизу справа",
+                Self::Custom => "Своя позиция",
             },
         }
-    }
-
-    pub fn label_ru(self) -> &'static str {
-        self.label(UiLanguage::Ru)
     }
 }
 
@@ -160,6 +178,9 @@ pub struct AppConfig {
     pub fast_polling: bool,
     pub tray_show_percent: bool,
     pub tray_device_id: Option<String>,
+    pub mini_mode: bool,
+    pub mini_position: OverlayPosition,
+    pub mini_pos: Option<[f32; 2]>,
     pub aliases: HashMap<String, String>,
     pub hidden_devices: HashSet<String>,
 }
@@ -175,12 +196,15 @@ impl Default for AppConfig {
             dev_mode: false,
             language: UiLanguage::En,
             theme: UiTheme::Graphite,
-            layout: UiLayout::Flyout,
+            layout: UiLayout::Tiles,
             show_device_names: false,
             show_telemetry: false,
             fast_polling: false,
             tray_show_percent: false,
             tray_device_id: None,
+            mini_mode: false,
+            mini_position: OverlayPosition::TopRight,
+            mini_pos: None,
             aliases: HashMap::new(),
             hidden_devices: HashSet::new(),
         }
@@ -224,5 +248,20 @@ impl AppConfig {
         let json = serde_json::to_string_pretty(self)
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
         std::fs::write(path, json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_layouts_deserialize_to_tiles() {
+        for legacy in ["flyout", "minimal", "compact", "meter", "studio", "tiles", "future_mode"] {
+            let json = format!(r#"{{"layout":"{legacy}"}}"#);
+            let cfg: AppConfig = serde_json::from_str(&json).expect("config should deserialize");
+            assert_eq!(cfg.layout, UiLayout::Tiles);
+        }
+        assert_eq!(serde_json::to_string(&UiLayout::Tiles).unwrap(), r#""tiles""#);
     }
 }

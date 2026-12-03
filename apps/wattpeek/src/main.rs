@@ -12,7 +12,10 @@ use eframe::egui;
 use ipc::HudClient;
 
 pub(crate) const HUD_WIDTH: f32 = 360.0;
-pub(crate) const HUD_HEIGHT: f32 = 480.0;
+pub(crate) const HUD_HEIGHT: f32 = 540.0;
+pub(crate) const MINI_HEIGHT: f32 = 42.0;
+pub(crate) const MINI_MIN_WIDTH: f32 = 120.0;
+pub(crate) const MINI_MAX_WIDTH: f32 = 440.0;
 
 fn log_file_path() -> std::path::PathBuf {
     dirs::config_dir()
@@ -168,14 +171,31 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
     };
     tracing::info!("HUD connected to daemon IPC, initializing eframe window");
 
+    let initial_cfg = client.snapshot().config;
+    let initial_size = if initial_cfg.mini_mode {
+        [280.0, MINI_HEIGHT]
+    } else {
+        [HUD_WIDTH, HUD_HEIGHT]
+    };
+
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([HUD_WIDTH, HUD_HEIGHT])
+        .with_inner_size(initial_size)
+        .with_min_inner_size([120.0, 36.0])
         .with_transparent(false)
         .with_decorations(false)
         .with_resizable(false)
         .with_active(true)
         .with_app_id("wattpeek")
         .with_title("WattPeek");
+
+    if initial_cfg.mini_mode {
+        viewport = viewport.with_always_on_top().with_taskbar(false);
+        if initial_cfg.mini_position == battmon_core::OverlayPosition::Custom {
+            if let Some([x, y]) = initial_cfg.mini_pos {
+                viewport = viewport.with_position(egui::pos2(x, y));
+            }
+        }
+    }
 
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
