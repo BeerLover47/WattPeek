@@ -1982,6 +1982,16 @@ impl WattPeekApp {
         self.attach_device_context_menu(&resp, cfg, dev);
     }
 
+    fn clamp_overlay_pos(ctx: &egui::Context, pos: Pos2, width: f32, height: f32) -> Pos2 {
+        let mon = ctx
+            .input(|i| i.viewport().monitor_size)
+            .unwrap_or(Vec2::new(1920.0, 1080.0));
+        let margin = 8.0_f32;
+        let max_x = (mon.x - width - margin).max(margin);
+        let max_y = (mon.y - height - margin).max(margin);
+        Pos2::new(pos.x.clamp(margin, max_x), pos.y.clamp(margin, max_y))
+    }
+
     fn compute_preset_pos(
         ctx: &egui::Context,
         preset: OverlayPosition,
@@ -1990,7 +2000,8 @@ impl WattPeekApp {
         custom: Option<[f32; 2]>,
     ) -> Option<Pos2> {
         if preset == OverlayPosition::Custom {
-            return custom.map(|[x, y]| Pos2::new(x, y));
+            return custom
+                .map(|[x, y]| Self::clamp_overlay_pos(ctx, Pos2::new(x, y), width, height));
         }
         let mon = ctx
             .input(|i| i.viewport().monitor_size)
@@ -2055,11 +2066,15 @@ impl WattPeekApp {
     }
 
     fn lock_mini_position(&mut self, ctx: &egui::Context) {
-        if let Some(pos) = ctx.input(|i| i.viewport().outer_rect.map(|r| [r.min.x, r.min.y])) {
-            self.last_saved_mini_pos = Some(pos);
+        if let Some(pos) = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min)) {
+            let clamped =
+                Self::clamp_overlay_pos(ctx, pos, self.last_mini_width, crate::MINI_HEIGHT);
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(clamped));
+            let saved = [clamped.x, clamped.y];
+            self.last_saved_mini_pos = Some(saved);
             self.client.update_config(|c| {
                 c.mini_position = OverlayPosition::Custom;
-                c.mini_pos = Some(pos);
+                c.mini_pos = Some(saved);
             });
         }
         self.mini_repositioning = false;
@@ -2070,11 +2085,14 @@ impl WattPeekApp {
 
     fn exit_mini_mode(&mut self, ctx: &egui::Context) {
         if self.mini_repositioning {
-            if let Some(pos) = ctx.input(|i| i.viewport().outer_rect.map(|r| [r.min.x, r.min.y])) {
-                self.last_saved_mini_pos = Some(pos);
+            if let Some(pos) = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min)) {
+                let clamped =
+                    Self::clamp_overlay_pos(ctx, pos, self.last_mini_width, crate::MINI_HEIGHT);
+                let saved = [clamped.x, clamped.y];
+                self.last_saved_mini_pos = Some(saved);
                 self.client.update_config(|c| {
                     c.mini_mode = false;
-                    c.mini_pos = Some(pos);
+                    c.mini_pos = Some(saved);
                 });
             } else {
                 self.client.update_config(|c| c.mini_mode = false);
@@ -2166,6 +2184,17 @@ impl WattPeekApp {
                 self.last_topmost_refresh = now;
             }
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+
+        // If user released the mouse while repositioning with the overlay partly off-screen,
+        // snap it cleanly back inside the monitor bounds.
+        if self.mini_repositioning && !ctx.input(|i| i.pointer.any_down()) {
+            if let Some(pos) = ctx.input(|i| i.viewport().outer_rect.map(|r| r.min)) {
+                let clamped = Self::clamp_overlay_pos(ctx, pos, target_w, crate::MINI_HEIGHT);
+                if (clamped.x - pos.x).abs() > 0.5 || (clamped.y - pos.y).abs() > 0.5 {
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(clamped));
+                }
+            }
         }
 
         // Keep preset-anchored overlay snapped cleanly to its corner/edge when size or preset changes.

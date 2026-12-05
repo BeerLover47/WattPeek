@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.1.8-beta] - 2026-12-05
+
+### Added
+- **LAMZU Aurora wireless & 8K dongle mice (`VID 0x373E`)** — added 64-byte HID battery driver supporting LAMZU Maya X (wired & 8K Dongle), Maya, Thorn, Atlantis, and other Aurora-firmware models.
+
+### Changed
+- **Overlay screen-boundary clamping** — manually dragged Mini-Bar overlay now automatically stays inside the current monitor bounds across any resolution.
+- **Expanded Demo Mode** — now showcases 6 devices covering all icon categories and battery ring states.
+
 ## [v0.1.7-beta] - 2026-12-05
 
 ### Added
@@ -76,7 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HUD with 5 layouts, 10 color themes, system tray integration, background daemon, and `--tray` / `--diag` CLI flags.
 - Top-level launchers (`windows/WattPeek.bat`, `linux/start.sh`) and GitHub Actions release packaging (`.exe`, `.deb`, `.tar.gz`).
 
-[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.1.7-beta...HEAD
+[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.1.8-beta...HEAD
+[v0.1.8-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.7-beta...v0.1.8-beta
 [v0.1.7-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.5-beta...v0.1.7-beta
 [v0.1.5-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.4-beta...v0.1.5-beta
 [v0.1.4-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.31-beta...v0.1.4-beta

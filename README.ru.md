@@ -64,6 +64,7 @@
 | **Logitech HID++** | Приёмники и устройства `1.0` / `2.0` (Unifying, Bolt, Lightspeed) |
 | **SteelSeries Arctis / Nova** | Nova 5 / 5X / 5P, Nova 7, Nova Pro, Arctis 1 / 7 / 7+ / 9 / Pro |
 | **Compx / CX52850** | Беспроводные мыши 1K–8K (ATK, VXE, Lamzu, MCHOSE, Scyrox и др.) |
+| **LAMZU (Aurora `0x373E`)** | Maya X и 8K Dongle, Maya, Thorn, Atlantis и другие модели на прошивке Aurora |
 | **Razer** | 90-байтный беспроводной HID-протокол |
 | **Corsair и HyperX** | Беспроводные гарнитуры (VOID, Virtuoso, HS, Cloud Flight / II / Alpha) |
 | **Sony PlayStation** | DualSense, DualSense Edge, DualShock 4 |

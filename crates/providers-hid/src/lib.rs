@@ -1,6 +1,7 @@
 pub mod compx_hid;
 pub mod corsair_hyperx_hid;
 pub mod hid_report_battery;
+pub mod lamzu_hid;
 pub mod logitech_hidpp;
 pub mod razer_hid;
 pub mod sony_hid;
@@ -28,13 +29,14 @@ const VENDOR_POLLERS: &[VendorPollFn] = &[
     sony_hid::poll_sony_controller_with_status,
     steelseries_hid::poll_steelseries_with_status,
     compx_hid::poll_compx_with_status,
+    lamzu_hid::poll_lamzu_with_status,
     razer_hid::poll_razer_with_status,
     corsair_hyperx_hid::poll_corsair_hyperx_with_status,
 ];
 
 /// Cross-platform universal USB/HID battery provider (Windows & Linux via `hidapi`).
 /// Scans standard HID Battery/Power descriptors as well as Logitech, Sony, SteelSeries,
-/// Compx/CX52850, Razer, Corsair, and HyperX wireless protocols.
+/// Compx/CX52850, LAMZU Aurora, Razer, Corsair, and HyperX wireless protocols.
 pub struct HidBatteryProvider;
 
 impl HidBatteryProvider {
@@ -246,11 +248,15 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    // Poll Logitech long HID++ 2.0 collections before short-only (usage 0x0001) collections.
+    // Poll Logitech long HID++ 2.0 collections before short-only (usage 0x0001) collections,
+    // and LAMZU primary Aurora vendor collection (0xFFA0) before secondary 0xFFFF collections.
     let mut infos: Vec<&DeviceInfo> = api.device_list().collect();
     infos.sort_by_key(|i| {
-        i.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID
-            && !logitech_hidpp::supports_hidpp20_long(i.usage_page(), i.usage())
+        let logi_deprioritize = i.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID
+            && !logitech_hidpp::supports_hidpp20_long(i.usage_page(), i.usage());
+        let lamzu_deprioritize =
+            i.vendor_id() == lamzu_hid::LAMZU_VID && i.usage_page() != 0xFFA0;
+        (logi_deprioritize, lamzu_deprioritize)
     });
 
     let mut seen_paths = HashSet::new();
@@ -318,7 +324,13 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
             continue;
         }
 
-        // 2. Registered vendor dongle protocols (Sony, SteelSeries, Compx, Razer, Corsair, HyperX).
+        // 2. Registered vendor dongle protocols (Sony, SteelSeries, Compx, LAMZU, Razer, Corsair, HyperX).
+        // Skip duplicate LAMZU vendor interfaces (FFA0/FFFF) once this device already responded.
+        if lamzu_hid::is_lamzu_vendor_interface(info.vendor_id(), info.usage_page())
+            && seen_device_ids.contains(&lamzu_hid::lamzu_device_id(info))
+        {
+            continue;
+        }
         let mut handled_by_vendor = false;
         for poller in VENDOR_POLLERS {
             match poller(&dev, info, now) {

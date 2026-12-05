@@ -64,6 +64,7 @@
 | **Logitech HID++** | `1.0` / `2.0` receivers and devices (Unifying, Bolt, Lightspeed) |
 | **SteelSeries Arctis / Nova** | Nova 5 / 5X / 5P, Nova 7, Nova Pro, Arctis 1 / 7 / 7+ / 9 / Pro |
 | **Compx / CX52850** | 1K–8K wireless mice (ATK, VXE, Lamzu, MCHOSE, Scyrox, etc.) |
+| **LAMZU (Aurora `0x373E`)** | Maya X & 8K Dongle, Maya, Thorn, Atlantis, and other Aurora-firmware models |
 | **Razer** | 90-byte wireless HID battery protocol |
 | **Corsair & HyperX** | Wireless headsets (VOID, Virtuoso, HS, Cloud Flight / II / Alpha) |
 | **Sony PlayStation** | DualSense, DualSense Edge, DualShock 4 |
