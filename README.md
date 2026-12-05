@@ -1,49 +1,91 @@
 **English** | [Русский](README.ru.md)
 
-# WattPeek `0.1.7 Beta`
+<div align="center">
 
-Cross-platform battery monitor for wireless and USB devices (headsets, TWS earbuds, mice, keyboards, gamepads) written in Rust for **Windows** and **Ubuntu (Linux)**.
+<img src="apps/wattpeek/assets/icon.png" width="84" alt="WattPeek logo" />
 
-## Features
+<h1>WattPeek</h1>
 
-- **2×2 Ring Tiles HUD** — circular progress rings fitting up to 6 devices cleanly without scrolling (and smooth scrolling for 7+ devices).
-- **Gaming Overlay (Windows)** — semi-transparent, click-through always-on-top mini-bar with 6 screen anchor presets (`↖ ↑ ↗` / `↙ ↓ ↘`) and free manual drag in **Settings** (click WattPeek in the system tray to restore the full HUD).
-- **Taskbar Battery Widget (Windows)** — native transparent widget docked directly on the taskbar next to the system tray showing live device icons and percentages (click to toggle HUD).
-- **Dynamic System Tray & Quick Menu** — live battery status icon and quick access to devices, overlay toggle, and settings.
-- **Silent Low & Full-Battery Alerts** — unobtrusive notifications when a device runs low or finishes charging to 100%.
-- **Sleeping Devices (`Last Seen`)** — caches inactive wireless devices for 24 hours so you can still check their last known battery level.
-- **English / Russian UI** — switchable anytime in **Settings**.
-- **10 Color Themes** — available in **Developer Mode**.
+<p>Lightweight cross-platform battery monitor for wireless &amp; USB peripherals — no bloated Logitech G HUB, Razer Synapse, or SteelSeries GG required.</p>
 
-## Download
+<p>
+  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/v/release/BeerLover47/WattPeek?include_prereleases&style=flat-square&color=10b981" alt="Latest Release" /></a>
+  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/downloads/BeerLover47/WattPeek/total?style=flat-square&color=3b82f6" alt="Downloads" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Ubuntu%20Linux-6366f1?style=flat-square" alt="Platforms: Windows 10/11 | Ubuntu Linux" />
+  <img src="https://img.shields.io/badge/built%20with-Rust-f97316?style=flat-square" alt="Built with Rust" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/BeerLover47/WattPeek?style=flat-square" alt="License" /></a>
+</p>
 
-Download the latest build for your operating system (or browse all **[Releases](https://github.com/BeerLover47/WattPeek/releases)**):
+<p>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip">⬇ Download for Windows (<code>WattPeek.zip</code>)</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">⬇ Download for Ubuntu (<code>WattPeek.deb</code>)</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases">All Releases</a></strong>
+</p>
 
-- **Windows:** [WattPeek.zip](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip) — extract and run `WattPeek.exe`.
-- **Ubuntu / Debian:**
-  - [WattPeek.deb](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) — one-command installation (installs the app, menu shortcut, icon, and `udev` rules for USB dongles):
-    ```bash
-    sudo apt install ./WattPeek.deb
-    ```
-  - or the portable archive [WattPeek-linux-x64.tar.gz](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-linux-x64.tar.gz).
+</div>
 
-## Supported Devices
+---
 
-- **USB dongles & wired HID:**
-  - **Logitech HID++ 1.0 / 2.0** (Unifying, Bolt, Lightspeed)
-  - **SteelSeries Arctis / Arctis Nova** (Nova 5/5X/5P, Nova 7, Nova Pro, Arctis 1/7/7+/9/Pro)
-  - **Compx / CX52850** 1K–8K mice (ATK, VXE, Lamzu, MCHOSE, Scyrox, etc.)
-  - **Razer** (90-byte wireless HID protocol)
-  - **Corsair & HyperX** (wireless headsets: VOID, Virtuoso, HS, Cloud Flight / II / Alpha)
-  - **Sony PlayStation** (DualSense, DualSense Edge, DualShock 4)
-  - **Generic USB HID Battery** (`Usage Page 0x85 / 0x84 / 0x06`, Feature and Input reports)
-- **Windows:** Bluetooth PnP (`DEVPKEY_BLUETOOTH_BATTERY`), BLE GATT Battery Service (`0x180F` / `0x2A19`), and **`Windows.Gaming.Input` & `XInput` gamepads** (wireless, wired, and 2.4 GHz dongle controllers)
-- **Linux:** `UPower`, `sysfs` (`/sys/class/power_supply`), and `BlueZ`
+<div align="center">
+
+<p><strong>Taskbar Battery Widget (Windows)</strong></p>
+<img src="docs/preview-taskbar.png" alt="WattPeek Taskbar Widget" />
+
+<br /><br />
+
+<p><strong>Gaming Overlay (Click-Through, Windows)</strong></p>
+<img src="docs/preview-overlay.png" alt="WattPeek Gaming Overlay" />
+
+<br /><br />
+
+<p><strong>2×2 Ring Tiles HUD (Windows &amp; Linux)</strong></p>
+<img src="docs/preview-hud.png" width="340" alt="WattPeek 2x2 HUD" />
+
+</div>
+
+---
+
+## Key Features
+
+- **Windows Taskbar Widget** — native transparent widget next to the system tray (`Left` / `Near tray` / `Custom` + direct mouse drag), auto-adapts to dark/light taskbar and hides in fullscreen games.
+- **Click-Through Gaming Overlay (Windows)** — semi-transparent always-on-top strip that passes mouse clicks straight through; 6 screen anchor presets (`↖ ↑ ↗` / `↙ ↓ ↘`) + manual drag.
+- **2×2 Ring Tiles HUD** — bold circular progress rings, smooth fill & charging pulse animations, fits up to 6 devices without scrolling (smooth scroll for 7+), and 10 color themes in Developer Mode.
+- **Sleeping Devices (`Last Seen`) & Smart Alerts** — remembers sleeping peripherals for 24h (`Sleeping · 12m ago`), silent low-battery alerts, and one-shot "Charged to 100%" notifications.
+- **Cross-Platform & Bilingual** — Windows 10/11 and Ubuntu/Debian Linux, with instant English / Русский switching in **Settings**.
+
+---
+
+## Supported Devices & Protocols
+
+| Brand / Protocol | Examples / Details |
+| :--- | :--- |
+| **Logitech HID++** | `1.0` / `2.0` receivers and devices (Unifying, Bolt, Lightspeed) |
+| **SteelSeries Arctis / Nova** | Nova 5 / 5X / 5P, Nova 7, Nova Pro, Arctis 1 / 7 / 7+ / 9 / Pro |
+| **Compx / CX52850** | 1K–8K wireless mice (ATK, VXE, Lamzu, MCHOSE, Scyrox, etc.) |
+| **Razer** | 90-byte wireless HID battery protocol |
+| **Corsair & HyperX** | Wireless headsets (VOID, Virtuoso, HS, Cloud Flight / II / Alpha) |
+| **Sony PlayStation** | DualSense, DualSense Edge, DualShock 4 |
+| **Generic USB HID Battery** | `Usage Page 0x85 / 0x84 / 0x06` (Feature & Input reports) |
+| **Windows Native** | Bluetooth PnP (`DEVPKEY_BLUETOOTH_BATTERY`), BLE GATT (`0x180F` / `0x2A19`), `XInput` & `Windows.Gaming.Input` gamepads |
+| **Linux Native** | `UPower`, `sysfs` (`/sys/class/power_supply`), and `BlueZ` |
+
+---
+
+## Installation
+
+- **Windows:** download **[WattPeek.zip](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip)**, extract, and run `WattPeek.exe`.
+- **Ubuntu / Debian:** download **[WattPeek.deb](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb)** and install (includes app menu entry, icon, and `udev` rules for rootless USB dongle access):
+  ```bash
+  sudo apt install ./WattPeek.deb
+  ```
+  Or grab the portable archive **[WattPeek-linux-x64.tar.gz](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-linux-x64.tar.gz)**.
 
 ---
 
 <details>
-<summary><strong>For Developers: Building from Source, CLI Flags &amp; Diagnostics</strong></summary>
+<summary>For Developers: Building from Source &amp; CLI Flags</summary>
 
 ### Building from Source
 
@@ -96,7 +138,7 @@ cp apps/wattpeek/assets/icon.png ~/.local/share/icons/hicolor/256x256/apps/wattp
 cp linux/wattpeek.desktop ~/.local/share/applications/wattpeek.desktop
 ```
 
-### CLI Flags (`--tray`, `--diag`) & Diagnostics
+### CLI Flags (`--tray`, `--diag`) &amp; Diagnostics
 
 Both `windows/WattPeek.bat` and `linux/start.sh` forward command-line arguments directly to the binary:
 

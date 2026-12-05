@@ -1,49 +1,91 @@
 [English](README.md) | **Русский**
 
-# WattPeek `0.1.7 Beta`
+<div align="center">
 
-Кроссплатформенный монитор заряда беспроводных и USB-устройств (наушники, TWS, мыши, клавиатуры, геймпады) на Rust для **Windows** и **Ubuntu (Linux)**.
+<img src="apps/wattpeek/assets/icon.png" width="84" alt="Логотип WattPeek" />
+
+<h1>WattPeek</h1>
+
+<p>Лёгкий кроссплатформенный монитор заряда беспроводных и USB-устройств — без тяжёлых Logitech G HUB, Razer Synapse и SteelSeries GG.</p>
+
+<p>
+  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/v/release/BeerLover47/WattPeek?include_prereleases&style=flat-square&color=10b981" alt="Последний релиз" /></a>
+  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/downloads/BeerLover47/WattPeek/total?style=flat-square&color=3b82f6" alt="Загрузки" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Ubuntu%20Linux-6366f1?style=flat-square" alt="Платформы: Windows 10/11 | Ubuntu Linux" />
+  <img src="https://img.shields.io/badge/built%20with-Rust-f97316?style=flat-square" alt="Написано на Rust" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/BeerLover47/WattPeek?style=flat-square" alt="Лицензия" /></a>
+</p>
+
+<p>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip">⬇ Скачать для Windows (<code>WattPeek.zip</code>)</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">⬇ Скачать для Ubuntu (<code>WattPeek.deb</code>)</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases">Все релизы</a></strong>
+</p>
+
+</div>
+
+---
+
+<div align="center">
+
+<p><strong>Виджет батареи на панели задач (Windows)</strong></p>
+<img src="docs/preview-taskbar.png" alt="Виджет WattPeek на панели задач" />
+
+<br /><br />
+
+<p><strong>Игровой оверлей (пропускает клики, Windows)</strong></p>
+<img src="docs/preview-overlay.png" alt="Игровой оверлей WattPeek" />
+
+<br /><br />
+
+<p><strong>HUD «2×2 Ring Tiles» (Windows и Linux)</strong></p>
+<img src="docs/preview-hud.png" width="340" alt="HUD WattPeek 2x2" />
+
+</div>
+
+---
 
 ## Возможности
 
-- **HUD «2×2 Ring Tiles»** — круговые индикаторы заряда, до 6 устройств на экране без прокрутки (и плавная прокрутка для 7+ устройств).
-- **Игровой оверлей (Windows)** — полупрозрачный игровой оверлей поверх окон (пропускает клики мыши) с 6 пресетами привязки к экрану (`↖ ↑ ↗` / `↙ ↓ ↘`) и свободным ручным перетаскиванием в **Настройках** (клик по иконке WattPeek в трее возвращает полный HUD).
-- **Виджет батареи на панели задач (Windows)** — нативный прозрачный виджет прямо на панели задач рядом с системным треем, показывающий иконки устройств и проценты заряда в реальном времени (клик открывает/скрывает HUD).
-- **Динамическая иконка в трее и быстрое меню** — актуальный статус заряда и быстрый доступ к устройствам, оверлею и настройкам.
-- **Тихие уведомления о низком и полном заряде** — ненавязчивые оповещения при разряде устройства и зарядке до 100%.
-- **Спящие устройства (`Last Seen`)** — кэш на 24 часа для уснувших беспроводных устройств с отображением последнего известного уровня заряда.
-- **Русский / English интерфейс** — выбор языка доступен в **Настройках**.
-- **10 цветовых тем** — доступны в **Режиме разработчика**.
+- **Виджет на панели задач (Windows)** — нативный прозрачный виджет рядом с системным треем (`Слева` / `У трея` / `Своя позиция` + перетаскивание мышью), автоматически подстраивается под светлую/тёмную тему и скрывается в полноэкранных играх.
+- **Игровой оверлей (Windows)** — полупрозрачная панель поверх всех окон, которая пропускает клики мыши насквозь; 6 пресетов привязки к экрану (`↖ ↑ ↗` / `↙ ↓ ↘`) и ручное перетаскивание.
+- **HUD «2×2 Ring Tiles»** — выразительные круговые индикаторы с плавной анимацией заполнения и пульсацией при зарядке, до 6 устройств без прокрутки (плавный скролл для 7+) и 10 цветовых тем в Режиме разработчика.
+- **Спящие устройства (`Last Seen`) и умные уведомления** — запоминает уснувшую периферию на 24 часа (`Спит · 12м назад`), тихо предупреждает о низком заряде и присылает однократное уведомление при зарядке до 100%.
+- **Кроссплатформенность и два языка** — Windows 10/11 и Ubuntu/Debian Linux, мгновенное переключение English / Русский в **Настройках**.
 
-## Скачать
+---
 
-Скачайте сборку для вашей системы (или откройте все **[Releases](https://github.com/BeerLover47/WattPeek/releases)**):
+## Поддерживаемые устройства и протоколы
 
-- **Windows:** [WattPeek.zip](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip) — распакуйте и запустите `WattPeek.exe`.
-- **Ubuntu / Debian:**
-  - [WattPeek.deb](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) — установка одной командой (сразу ставит программу, ярлык в меню, иконку и `udev`-правила для USB-донглов):
-    ```bash
-    sudo apt install ./WattPeek.deb
-    ```
-  - либо переносимый архив [WattPeek-linux-x64.tar.gz](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-linux-x64.tar.gz).
+| Бренд / Протокол | Примеры / Детали |
+| :--- | :--- |
+| **Logitech HID++** | Приёмники и устройства `1.0` / `2.0` (Unifying, Bolt, Lightspeed) |
+| **SteelSeries Arctis / Nova** | Nova 5 / 5X / 5P, Nova 7, Nova Pro, Arctis 1 / 7 / 7+ / 9 / Pro |
+| **Compx / CX52850** | Беспроводные мыши 1K–8K (ATK, VXE, Lamzu, MCHOSE, Scyrox и др.) |
+| **Razer** | 90-байтный беспроводной HID-протокол |
+| **Corsair и HyperX** | Беспроводные гарнитуры (VOID, Virtuoso, HS, Cloud Flight / II / Alpha) |
+| **Sony PlayStation** | DualSense, DualSense Edge, DualShock 4 |
+| **Стандартный USB HID Battery** | `Usage Page 0x85 / 0x84 / 0x06` (Feature и Input репорты) |
+| **Windows Native** | Bluetooth PnP (`DEVPKEY_BLUETOOTH_BATTERY`), BLE GATT (`0x180F` / `0x2A19`), геймпады `XInput` и `Windows.Gaming.Input` |
+| **Linux Native** | `UPower`, `sysfs` (`/sys/class/power_supply`) и `BlueZ` |
 
-## Поддерживаемые устройства
+---
 
-- **USB-донглы и проводные HID:**
-  - **Logitech HID++ 1.0 / 2.0** (Unifying, Bolt, Lightspeed)
-  - **SteelSeries Arctis / Arctis Nova** (Nova 5/5X/5P, Nova 7, Nova Pro, Arctis 1/7/7+/9/Pro)
-  - **Compx / CX52850** 1K–8K мыши (ATK, VXE, Lamzu, MCHOSE, Scyrox и др.)
-  - **Razer** (90-байтный беспроводной HID-протокол)
-  - **Corsair и HyperX** (беспроводные гарнитуры: VOID, Virtuoso, HS, Cloud Flight / II / Alpha)
-  - **Sony PlayStation** (DualSense, DualSense Edge, DualShock 4)
-  - **Стандартный USB HID Battery** (`Usage Page 0x85 / 0x84 / 0x06`, Feature и Input репорты)
-- **Windows:** Bluetooth PnP (`DEVPKEY_BLUETOOTH_BATTERY`), BLE GATT Battery Service (`0x180F` / `0x2A19`), **геймпады `Windows.Gaming.Input` и `XInput`** (беспроводные, проводные и через 2.4 ГГц донгл)
-- **Linux:** `UPower`, `sysfs` (`/sys/class/power_supply`), `BlueZ`
+## Установка
+
+- **Windows:** скачайте **[WattPeek.zip](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip)**, распакуйте архив и запустите `WattPeek.exe`.
+- **Ubuntu / Debian:** скачайте **[WattPeek.deb](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb)** и установите пакет (сразу добавляет ярлык в меню, иконку и `udev`-правила для доступа к USB-донглам без `root`):
+  ```bash
+  sudo apt install ./WattPeek.deb
+  ```
+  Либо используйте переносимый архив **[WattPeek-linux-x64.tar.gz](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-linux-x64.tar.gz)**.
 
 ---
 
 <details>
-<summary><strong>Для разработчиков: сборка из исходников, флаги CLI и диагностика</strong></summary>
+<summary>Для разработчиков: сборка из исходников и флаги CLI</summary>
 
 ### Сборка из исходников
 
