@@ -4,6 +4,7 @@ use hidapi::{DeviceInfo, HidDevice};
 use std::time::Duration;
 
 pub const RAZER_VENDOR_ID: u16 = 0x1532;
+pub const RAZER_PID_BARRACUDA_X_2021: u16 = 0x0536;
 pub const RAZER_REPORT_LEN: usize = 90;
 pub const RAZER_TRANSACTION_IDS: [u8; 3] = [0x1F, 0x3F, 0xFF];
 
@@ -147,38 +148,48 @@ pub fn has_90_byte_feature_report(desc: &[u8]) -> bool {
     feature_bits_id0 >= RAZER_REPORT_LEN * 8
 }
 
+/// Returns true if `(vid, pid, usage_page)` corresponds to a Razer Barracuda X (2021) vendor interface.
+pub fn is_razer_barracuda_x_2021_interface(vid: u16, pid: u16, usage_page: u16) -> bool {
+    vid == RAZER_VENDOR_ID
+        && pid == RAZER_PID_BARRACUDA_X_2021
+        && matches!(usage_page, 0xFF00 | 0xFFC0)
+}
+
 fn exchange_razer_command(
     dev: &HidDevice,
     tx_id: u8,
     cmd_class: u8,
     cmd_id: u8,
-) -> Option<[u8; RAZER_REPORT_LEN]> {
+) -> Result<Option<[u8; RAZER_REPORT_LEN]>, String> {
     let report = build_razer_report(tx_id, cmd_class, cmd_id, 0x02);
     let mut tx = [0u8; RAZER_REPORT_LEN + 1];
     tx[0] = 0x00;
     tx[1..].copy_from_slice(&report);
 
-    if dev.send_feature_report(&tx).is_err() {
-        return None;
+    if let Err(err) = dev.send_feature_report(&tx) {
+        return Err(format!("send_feature: {err}"));
     }
 
     for _ in 0..3 {
         std::thread::sleep(Duration::from_millis(15));
         let mut rx = [0u8; RAZER_REPORT_LEN + 1];
         rx[0] = 0x00;
-        let Ok(len) = dev.get_feature_report(&mut rx) else {
-            return None;
+        let len = match dev.get_feature_report(&mut rx) {
+            Ok(len) => len,
+            Err(err) => return Err(format!("get_feature: {err}")),
         };
-        let slice = slice_razer_feature_response(&rx[..len])?;
+        let Some(slice) = slice_razer_feature_response(&rx[..len]) else {
+            return Ok(None);
+        };
         if slice[0] == RAZER_STATUS_BUSY {
             continue;
         }
         let mut out = [0u8; RAZER_REPORT_LEN];
         out.copy_from_slice(slice);
-        return Some(out);
+        return Ok(Some(out));
     }
 
-    None
+    Ok(None)
 }
 
 fn is_razer_control_interface(dev: &HidDevice, info: &DeviceInfo) -> bool {
@@ -189,18 +200,118 @@ fn is_razer_control_interface(dev: &HidDevice, info: &DeviceInfo) -> bool {
     info.usage_page() >= 0xFF00
 }
 
+fn format_feature_probe(label: &str, res: Result<usize, hidapi::HidError>, buf: &[u8]) -> String {
+    match res {
+        Ok(n) if n > 0 && buf[..n].iter().any(|&b| b != 0) => {
+            format!("{label}({n}B)=[{}]", crate::format_hex(&buf[..n.min(16)]))
+        }
+        Ok(n) => format!("{label}({n}B)=zeros"),
+        Err(err) => format!("{label}_err={err}"),
+    }
+}
+
+/// Safe read-only probe for Razer Barracuda X (2021, `1532:0536`, Avnera chipset).
+/// Never sends destructive/mode-switching writes.
+fn poll_barracuda_x_2021(
+    dev: &HidDevice,
+    info: &DeviceInfo,
+    now: u64,
+) -> VendorPollStatus {
+    // 1. Safe read-only GET_FEATURE probes on Report IDs 0xFF and 0x00.
+    let mut rx_ff = [0u8; 65];
+    rx_ff[0] = 0xFF;
+    let get_ff_res = dev.get_feature_report(&mut rx_ff);
+
+    let mut rx_00 = [0u8; 65];
+    rx_00[0] = 0x00;
+    let get_00_res = dev.get_feature_report(&mut rx_00);
+
+    // 2. Try standard read-only Razer 90-byte battery query (class 0x07, cmd 0x80).
+    let mut feat_err: Option<String> = None;
+    for tx_id in RAZER_TRANSACTION_IDS {
+        let bat_resp = match exchange_razer_command(
+            dev,
+            tx_id,
+            RAZER_CMD_CLASS_POWER,
+            RAZER_CMD_GET_BATTERY,
+        ) {
+            Ok(Some(resp)) => resp,
+            Ok(None) => continue,
+            Err(err) => {
+                if feat_err.is_none() {
+                    feat_err = Some(err);
+                }
+                continue;
+            }
+        };
+
+        let Some(percent) = parse_razer_battery_report(&bat_resp, tx_id) else {
+            continue;
+        };
+        let charging = exchange_razer_command(
+            dev,
+            tx_id,
+            RAZER_CMD_CLASS_POWER,
+            RAZER_CMD_GET_CHARGING,
+        )
+        .ok()
+        .flatten()
+        .and_then(|resp| parse_razer_charging_report(&resp, tx_id))
+        .unwrap_or(ChargingState::Unknown);
+
+        if bat_resp[9] == 0 && charging != ChargingState::Charging {
+            return VendorPollStatus::Sleeping(
+                "Razer Barracuda X asleep or powered off".into(),
+            );
+        }
+
+        let serial = crate::device_serial_or_vid_pid(info);
+        return VendorPollStatus::Matched(vec![crate::build_hid_device(
+            format!("razer:{:04x}:{serial}", info.product_id()),
+            Some("Razer Barracuda X".into()),
+            DeviceCategory::Headphones,
+            ConnectionKind::UsbDongle,
+            percent,
+            charging,
+            None,
+            "hid-razer",
+            now,
+        )]);
+    }
+
+    let ff_diag = format_feature_probe("get_ff", get_ff_res, &rx_ff);
+    let z00_diag = format_feature_probe("get_00", get_00_res, &rx_00);
+    let feat_diag = match feat_err {
+        Some(err) => format!("feat_err={err}"),
+        None => "feat90=no_reply".into(),
+    };
+
+    VendorPollStatus::Unmatched(format!(
+        "Razer Barracuda X (2021) probe (UP={:04X}): {ff_diag}; {z00_diag}; {feat_diag}",
+        info.usage_page()
+    ))
+}
+
 /// Polls a Razer (`VID 0x1532`) HID interface supporting the 90-byte Feature Report `0x00` protocol.
 pub fn poll_razer_with_status(
     dev: &HidDevice,
     info: &DeviceInfo,
     now: u64,
 ) -> VendorPollStatus {
-    if info.vendor_id() != RAZER_VENDOR_ID || !is_razer_control_interface(dev, info) {
+    if info.vendor_id() != RAZER_VENDOR_ID {
+        return VendorPollStatus::NotApplicable;
+    }
+
+    if is_razer_barracuda_x_2021_interface(info.vendor_id(), info.product_id(), info.usage_page()) {
+        return poll_barracuda_x_2021(dev, info, now);
+    }
+
+    if !is_razer_control_interface(dev, info) {
         return VendorPollStatus::NotApplicable;
     }
 
     for tx_id in RAZER_TRANSACTION_IDS {
-        let Some(bat_resp) =
+        let Ok(Some(bat_resp)) =
             exchange_razer_command(dev, tx_id, RAZER_CMD_CLASS_POWER, RAZER_CMD_GET_BATTERY)
         else {
             continue;
@@ -210,6 +321,8 @@ pub fn poll_razer_with_status(
         };
         let charging =
             exchange_razer_command(dev, tx_id, RAZER_CMD_CLASS_POWER, RAZER_CMD_GET_CHARGING)
+                .ok()
+                .flatten()
                 .and_then(|resp| parse_razer_charging_report(&resp, tx_id))
                 .unwrap_or(ChargingState::Unknown);
 
@@ -326,5 +439,35 @@ mod tests {
             0x81, 0x02, // Input
         ];
         assert!(!has_90_byte_feature_report(non_razer));
+    }
+
+    #[test]
+    fn recognizes_barracuda_x_2021_vendor_interfaces() {
+        assert!(is_razer_barracuda_x_2021_interface(
+            RAZER_VENDOR_ID,
+            RAZER_PID_BARRACUDA_X_2021,
+            0xFF00
+        ));
+        assert!(is_razer_barracuda_x_2021_interface(
+            RAZER_VENDOR_ID,
+            RAZER_PID_BARRACUDA_X_2021,
+            0xFFC0
+        ));
+        // Standard audio/consumer pages or other PIDs/VIDs should not match Barracuda X 2021 probe.
+        assert!(!is_razer_barracuda_x_2021_interface(
+            RAZER_VENDOR_ID,
+            RAZER_PID_BARRACUDA_X_2021,
+            0x000C
+        ));
+        assert!(!is_razer_barracuda_x_2021_interface(
+            RAZER_VENDOR_ID,
+            0x0547,
+            0xFF00
+        ));
+        assert!(!is_razer_barracuda_x_2021_interface(
+            0x046D,
+            RAZER_PID_BARRACUDA_X_2021,
+            0xFF00
+        ));
     }
 }

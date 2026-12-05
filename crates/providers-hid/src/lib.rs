@@ -94,6 +94,14 @@ pub(crate) fn write_and_read_matching<T>(
     None
 }
 
+pub(crate) fn format_hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn clean_product_name(info: &DeviceInfo) -> Option<String> {
     info.product_string()
         .map(str::trim)
