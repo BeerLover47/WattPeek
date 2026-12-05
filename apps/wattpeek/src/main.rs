@@ -67,7 +67,7 @@ fn init_logging(is_hud: bool) {
     }));
 
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,wgpu_hal=warn,wgpu_core=warn,naga=warn"));
 
     if let Some(f) = file {
         let _ = tracing_subscriber::fmt()
@@ -111,27 +111,46 @@ fn configure_windows_wgpu(native_options: &mut eframe::NativeOptions) {
             Some(s) => a.is_surface_supported(s),
             None => true,
         };
+        let is_hw = |a: &wgpu::Adapter| {
+            matches!(
+                a.get_info().device_type,
+                wgpu::DeviceType::DiscreteGpu
+                    | wgpu::DeviceType::IntegratedGpu
+                    | wgpu::DeviceType::VirtualGpu
+            )
+        };
 
-        if let Some(hw) = adapters.iter().find(|a| {
-            is_compat(a)
-                && matches!(
-                    a.get_info().device_type,
-                    wgpu::DeviceType::DiscreteGpu
-                        | wgpu::DeviceType::IntegratedGpu
-                        | wgpu::DeviceType::VirtualGpu
-                )
-        }) {
-            tracing::info!("Selected hardware wgpu adapter: {:?}", hw.get_info().name);
-            return Ok(hw.clone());
-        }
+        let tiers = [
+            (
+                "hardware DX12",
+                adapters
+                    .iter()
+                    .find(|a| is_compat(a) && is_hw(a) && a.get_info().backend == wgpu::Backend::Dx12),
+            ),
+            (
+                "DX12",
+                adapters
+                    .iter()
+                    .find(|a| is_compat(a) && a.get_info().backend == wgpu::Backend::Dx12),
+            ),
+            (
+                "hardware",
+                adapters.iter().find(|a| is_compat(a) && is_hw(a)),
+            ),
+            ("fallback", adapters.iter().find(|a| is_compat(a))),
+        ];
 
-        if let Some(fallback) = adapters.iter().find(|a| is_compat(a)) {
-            tracing::info!(
-                "Selected fallback wgpu adapter: {:?} ({:?})",
-                fallback.get_info().name,
-                fallback.get_info().backend
-            );
-            return Ok(fallback.clone());
+        for (kind, found) in tiers {
+            if let Some(adapter) = found {
+                let info = adapter.get_info();
+                tracing::info!(
+                    "Selected {} wgpu adapter: {:?} ({:?})",
+                    kind,
+                    info.name,
+                    info.backend
+                );
+                return Ok(adapter.clone());
+            }
         }
 
         Err("No compatible wgpu adapter found (checked DX12/WARP, Vulkan, GL)".to_string())

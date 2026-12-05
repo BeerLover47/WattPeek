@@ -10,6 +10,7 @@ use battmon_providers_windows::{WindowsBleGattProvider, WindowsPnpProvider, Wind
 use notify_rust::{Notification, Urgency};
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -36,6 +37,7 @@ pub struct DaemonBackend {
     win_pnp: WindowsPnpProvider,
     win_ble: WindowsBleGattProvider,
     win_xinput: WindowsXInputProvider,
+    first_poll_logged: AtomicBool,
 }
 
 impl DaemonBackend {
@@ -72,6 +74,7 @@ impl DaemonBackend {
             win_pnp: WindowsPnpProvider::new(),
             win_ble: WindowsBleGattProvider::new(),
             win_xinput: WindowsXInputProvider::new(),
+            first_poll_logged: AtomicBool::new(false),
         })
     }
 
@@ -224,11 +227,16 @@ impl DaemonBackend {
 
     async fn collect_provider(
         provider: &dyn BatteryProvider,
+        log_lifecycle: bool,
     ) -> (Vec<DeviceBattery>, Vec<ProbeEntry>, ProviderStatus) {
-        match provider.poll_with_diagnostics().await {
+        let name = provider.name();
+        if log_lifecycle {
+            info!("First poll: starting provider {name}");
+        }
+        let res = match provider.poll_with_diagnostics().await {
             Ok(outcome) => {
                 let status = ProviderStatus {
-                    name: provider.name().into(),
+                    name: name.into(),
                     ok: true,
                     device_count: outcome.devices.len(),
                     error: None,
@@ -236,16 +244,23 @@ impl DaemonBackend {
                 (outcome.devices, outcome.probes, status)
             }
             Err(err) => {
-                debug!("Provider {} skipped: {err}", provider.name());
+                debug!("Provider {name} skipped: {err}");
                 let status = ProviderStatus {
-                    name: provider.name().into(),
+                    name: name.into(),
                     ok: false,
                     device_count: 0,
                     error: Some(err.to_string()),
                 };
                 (Vec::new(), Vec::new(), status)
             }
+        };
+        if log_lifecycle {
+            info!(
+                "First poll: finished provider {name} (ok={}, devices={})",
+                res.2.ok, res.2.device_count
+            );
         }
+        res
     }
 
     pub async fn refresh_once(&self) -> SnapshotDto {
@@ -269,20 +284,25 @@ impl DaemonBackend {
             updated_at_epoch: now,
         };
 
+        let log_first = !self.first_poll_logged.swap(true, Ordering::Relaxed);
+        if log_first {
+            info!("First poll: starting provider collection");
+        }
+
         let raw = if cfg.demo_mode && !force_real {
-            let (devs, probes, status) = Self::collect_provider(&self.mock).await;
+            let (devs, probes, status) = Self::collect_provider(&self.mock, log_first).await;
             diag.providers.push(status);
             diag.probes.extend(probes);
             devs
         } else {
             let (hid_res, upower_res, sysfs_res, bluez_res, pnp_res, ble_res, xinput_res) = tokio::join!(
-                Self::collect_provider(&self.hid),
-                Self::collect_provider(&self.upower),
-                Self::collect_provider(&self.sysfs),
-                Self::collect_provider(&self.bluez),
-                Self::collect_provider(&self.win_pnp),
-                Self::collect_provider(&self.win_ble),
-                Self::collect_provider(&self.win_xinput),
+                Self::collect_provider(&self.hid, log_first),
+                Self::collect_provider(&self.upower, log_first),
+                Self::collect_provider(&self.sysfs, log_first),
+                Self::collect_provider(&self.bluez, log_first),
+                Self::collect_provider(&self.win_pnp, log_first),
+                Self::collect_provider(&self.win_ble, log_first),
+                Self::collect_provider(&self.win_xinput, log_first),
             );
             let mut combined = Vec::new();
             let mut add_res = |(devs, probes, status): (Vec<DeviceBattery>, Vec<ProbeEntry>, ProviderStatus), include_status: bool| {
@@ -301,6 +321,13 @@ impl DaemonBackend {
             add_res(xinput_res, cfg!(target_os = "windows"));
             combined
         };
+
+        if log_first {
+            info!(
+                "First poll: finished provider collection (raw_devices={})",
+                raw.len()
+            );
+        }
 
         let (devices, alerts): (Vec<DeviceBattery>, Vec<NotificationEvent>) = {
             let mut agg = self.aggregator.lock().unwrap();
