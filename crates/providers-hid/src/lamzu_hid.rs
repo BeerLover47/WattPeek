@@ -19,6 +19,21 @@ pub enum LamzuReading {
     Sleeping,
 }
 
+/// Structured result of probing a LAMZU vendor HID interface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LamzuProbeResult {
+    Online {
+        percent: u8,
+        charging: ChargingState,
+    },
+    Sleeping {
+        detail: String,
+    },
+    Unmatched {
+        detail: String,
+    },
+}
+
 /// Returns true if `(vid, usage_page)` corresponds to a LAMZU Aurora vendor HID interface.
 pub fn is_lamzu_vendor_interface(vid: u16, usage_page: u16) -> bool {
     if vid != LAMZU_VID {
@@ -148,38 +163,172 @@ pub(crate) fn lamzu_device_id(info: &DeviceInfo) -> String {
     format!("lamzu:{:04x}:{serial}", info.product_id())
 }
 
-fn query_lamzu_battery(dev: &HidDevice) -> Option<LamzuReading> {
-    let tx65 = build_lamzu_feature_report();
-    let tx64 = build_lamzu_battery_query();
+/// Formats up to the first `max_bytes` bytes of `buf` as space-separated uppercase hex.
+pub fn format_hex_prefix(buf: &[u8], max_bytes: usize) -> String {
+    buf.iter()
+        .take(max_bytes)
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
-    if dev.send_feature_report(&tx65).is_err() && dev.send_feature_report(&tx64).is_err() {
+fn is_non_zero(buf: &[u8]) -> bool {
+    buf.iter().any(|&b| b != 0)
+}
+
+fn compact_err(err: impl std::fmt::Display) -> String {
+    let raw = err.to_string();
+    let single = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let truncated: String = single.chars().take(80).collect();
+    if single.chars().count() > 80 {
+        format!("{truncated}...")
+    } else {
+        truncated
+    }
+}
+
+fn push_diag(diag_notes: &mut Vec<String>, note: String) {
+    if !diag_notes.contains(&note) {
+        diag_notes.push(note);
+    }
+}
+
+fn interpret_lamzu_packet(
+    buf: &[u8],
+    tag: &str,
+    diag_notes: &mut Vec<String>,
+) -> Option<LamzuProbeResult> {
+    if buf.is_empty() || !is_non_zero(buf) {
         return None;
     }
+    match parse_lamzu_battery_response(buf) {
+        Some(LamzuReading::Online { percent, charging }) => {
+            Some(LamzuProbeResult::Online { percent, charging })
+        }
+        Some(LamzuReading::Sleeping) => Some(LamzuProbeResult::Sleeping {
+            detail: format!(
+                "LAMZU peripheral asleep or offline ({tag}={})",
+                format_hex_prefix(buf, 16)
+            ),
+        }),
+        None => {
+            push_diag(diag_notes, format!("{tag}={}", format_hex_prefix(buf, 16)));
+            None
+        }
+    }
+}
 
-    std::thread::sleep(Duration::from_millis(40));
+fn query_lamzu_battery(dev: &HidDevice) -> LamzuProbeResult {
+    let tx65 = build_lamzu_feature_report();
+    let tx64 = build_lamzu_battery_query();
+    let mut diag_notes: Vec<String> = Vec::new();
 
-    let mut rx = [0u8; LAMZU_REPORT_LEN + 1];
-    rx[0] = 0x00;
-    if let Ok(len) = dev.get_feature_report(&mut rx) {
-        if len > 0 && rx[..len].iter().any(|&b| b != 0) {
-            if let Some(reading) = parse_lamzu_battery_response(&rx[..len]) {
-                return Some(reading);
+    // Step A: Feature Report path (65-byte report-ID-prefixed, then 64-byte raw).
+    let feat_sent = match dev.send_feature_report(&tx65) {
+        Ok(()) => true,
+        Err(e65) => match dev.send_feature_report(&tx64) {
+            Ok(()) => true,
+            Err(e64) => {
+                let s65 = compact_err(e65);
+                let s64 = compact_err(e64);
+                if s65 == s64 {
+                    push_diag(&mut diag_notes, format!("feat_err={s65}"));
+                } else {
+                    push_diag(&mut diag_notes, format!("feat_err=65:{s65}|64:{s64}"));
+                }
+                false
+            }
+        },
+    };
+
+    if feat_sent {
+        std::thread::sleep(Duration::from_millis(40));
+
+        let mut rx = [0u8; LAMZU_REPORT_LEN + 1];
+        rx[0] = 0x00;
+        let mut got_feat_packet = false;
+        match dev.get_feature_report(&mut rx) {
+            Ok(len) if len > 0 && is_non_zero(&rx[..len]) => {
+                got_feat_packet = true;
+                if let Some(res) = interpret_lamzu_packet(&rx[..len], "feat_rx", &mut diag_notes) {
+                    return res;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                push_diag(&mut diag_notes, format!("feat_get_err={}", compact_err(e)));
+            }
+        }
+
+        if !got_feat_packet {
+            let mut read_buf = [0u8; LAMZU_REPORT_LEN + 1];
+            match dev.read_timeout(&mut read_buf, 180) {
+                Ok(len) if len > 0 => {
+                    if let Some(res) =
+                        interpret_lamzu_packet(&read_buf[..len], "feat_read_rx", &mut diag_notes)
+                    {
+                        return res;
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    push_diag(&mut diag_notes, format!("feat_read_err={}", compact_err(e)));
+                }
             }
         }
     }
 
-    let mut read_buf = [0u8; LAMZU_REPORT_LEN + 1];
-    if let Ok(len) = dev.read_timeout(&mut read_buf, 150) {
-        if len > 0 && read_buf[..len].iter().any(|&b| b != 0) {
-            return parse_lamzu_battery_response(&read_buf[..len]);
+    // Step B: Output Report / WebHID path (critical for Windows FFA0:0001).
+    let write_sent = match dev.write(&tx65) {
+        Ok(_) => true,
+        Err(e65) => match dev.write(&tx64) {
+            Ok(_) => true,
+            Err(e64) => {
+                let s65 = compact_err(e65);
+                let s64 = compact_err(e64);
+                if s65 == s64 {
+                    push_diag(&mut diag_notes, format!("write_err={s65}"));
+                } else {
+                    push_diag(&mut diag_notes, format!("write_err=65:{s65}|64:{s64}"));
+                }
+                false
+            }
+        },
+    };
+
+    if write_sent {
+        let mut read_buf = [0u8; LAMZU_REPORT_LEN + 1];
+        for _ in 0..3 {
+            match dev.read_timeout(&mut read_buf, 200) {
+                Ok(0) => break,
+                Ok(len) => {
+                    if let Some(res) =
+                        interpret_lamzu_packet(&read_buf[..len], "write_rx", &mut diag_notes)
+                    {
+                        return res;
+                    }
+                }
+                Err(e) => {
+                    push_diag(
+                        &mut diag_notes,
+                        format!("write_read_err={}", compact_err(e)),
+                    );
+                    break;
+                }
+            }
         }
     }
 
-    None
+    let detail = if diag_notes.is_empty() {
+        "LAMZU HID query returned no response (feature + output report)".into()
+    } else {
+        format!("LAMZU HID unmatched ({})", diag_notes.join("; "))
+    };
+    LamzuProbeResult::Unmatched { detail }
 }
 
 /// Polls a LAMZU Aurora (`VID 0x373E`) vendor HID interface and returns
-/// `Matched` / `Sleeping` / `NotApplicable`.
+/// `Matched` / `Sleeping` / `Unmatched` / `NotApplicable`.
 pub fn poll_lamzu_with_status(
     dev: &HidDevice,
     info: &DeviceInfo,
@@ -192,7 +341,7 @@ pub fn poll_lamzu_with_status(
     }
 
     match query_lamzu_battery(dev) {
-        Some(LamzuReading::Online { percent, charging }) => {
+        LamzuProbeResult::Online { percent, charging } => {
             let product = crate::clean_product_name(info);
             let name = resolve_lamzu_name(pid, product.as_deref());
             let connection = resolve_lamzu_connection(pid, product.as_deref());
@@ -209,9 +358,8 @@ pub fn poll_lamzu_with_status(
                 now,
             )])
         }
-        Some(LamzuReading::Sleeping) | None => {
-            VendorPollStatus::Sleeping("LAMZU peripheral asleep or offline".into())
-        }
+        LamzuProbeResult::Sleeping { detail } => VendorPollStatus::Sleeping(detail),
+        LamzuProbeResult::Unmatched { detail } => VendorPollStatus::Unmatched(detail),
     }
 }
 
@@ -368,5 +516,68 @@ mod tests {
             resolve_lamzu_connection(0x0025, Some("LAMZU Thorn 4K Dongle")),
             ConnectionKind::UsbDongle
         );
+    }
+
+    #[test]
+    fn formats_hex_prefix_and_interprets_output_report_packets() {
+        let sample: Vec<u8> = (0u8..20).collect();
+        assert_eq!(
+            format_hex_prefix(&sample, 16),
+            "00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F"
+        );
+        assert_eq!(format_hex_prefix(&[0x00, 0x02, 0x83], 16), "00 02 83");
+
+        let mut diag_notes = Vec::new();
+
+        // All-zero packet is skipped silently.
+        assert_eq!(
+            interpret_lamzu_packet(&[0u8; 64], "write_rx", &mut diag_notes),
+            None
+        );
+        assert!(diag_notes.is_empty());
+
+        // Non-zero unrecognized packet records first 16 hex bytes once.
+        let mut unknown = [0u8; 64];
+        unknown[0] = 0xAA;
+        unknown[1] = 0xBB;
+        unknown[2] = 0xCC;
+        assert_eq!(
+            interpret_lamzu_packet(&unknown, "write_rx", &mut diag_notes),
+            None
+        );
+        assert_eq!(
+            interpret_lamzu_packet(&unknown, "write_rx", &mut diag_notes),
+            None
+        );
+        assert_eq!(
+            diag_notes,
+            vec!["write_rx=AA BB CC 00 00 00 00 00 00 00 00 00 00 00 00 00"]
+        );
+
+        // Valid Output Report response parses as Online.
+        let mut valid = [0u8; 65];
+        valid[0] = 0x00;
+        valid[3] = 0x02;
+        valid[4] = 0x02;
+        valid[6] = 0x83;
+        valid[7] = 0x01;
+        valid[8] = 63;
+        assert_eq!(
+            interpret_lamzu_packet(&valid, "write_rx", &mut diag_notes),
+            Some(LamzuProbeResult::Online {
+                percent: 63,
+                charging: ChargingState::Charging,
+            })
+        );
+
+        // Sleeping Output Report response (0%) includes hex detail.
+        valid[7] = 0x00;
+        valid[8] = 0;
+        match interpret_lamzu_packet(&valid, "write_rx", &mut diag_notes) {
+            Some(LamzuProbeResult::Sleeping { detail }) => {
+                assert!(detail.contains("write_rx=00 00 00 02 02 00 83 00 00"));
+            }
+            other => panic!("expected Sleeping, got {other:?}"),
+        }
     }
 }

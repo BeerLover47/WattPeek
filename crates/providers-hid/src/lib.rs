@@ -20,6 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum VendorPollStatus {
     Matched(Vec<DeviceBattery>),
     Sleeping(String),
+    Unmatched(String),
     NotApplicable,
 }
 
@@ -350,6 +351,11 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
                 }
                 VendorPollStatus::Sleeping(detail) => {
                     probes.push(make_probe(info, ProbeOutcome::Sleeping, detail));
+                    handled_by_vendor = true;
+                    break;
+                }
+                VendorPollStatus::Unmatched(detail) => {
+                    probes.push(make_probe(info, ProbeOutcome::UnsupportedProtocol, detail));
                     handled_by_vendor = true;
                     break;
                 }
