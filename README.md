@@ -41,7 +41,7 @@
 <br /><br />
 
 <p><strong>2×2 Ring Tiles HUD (Windows &amp; Linux)</strong></p>
-<img src="docs/preview-hud.png" width="340" alt="WattPeek 2x2 HUD" />
+<img src="docs/preview-hud-en.png" width="340" alt="WattPeek 2x2 HUD" />
 
 </div>
 
