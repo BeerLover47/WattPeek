@@ -91,6 +91,8 @@ pub struct DeviceBattery {
     pub updated_at_epoch: u64,
     pub estimated_hours_left: Option<f32>,
     pub hidden: bool,
+    #[serde(default)]
+    pub sleeping: bool,
 }
 
 impl DeviceBattery {
@@ -268,14 +270,21 @@ mod tests {
     }
 }
 
-/// Low-battery alert emitted after crossing a configured threshold.
+/// Battery notification event emitted by the aggregator.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct NotificationEvent {
-    pub device_id: String,
-    pub device_name: String,
-    pub percent: u8,
-    pub threshold: u8,
-    pub is_critical: bool,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotificationEvent {
+    LowBattery {
+        device_id: String,
+        device_name: String,
+        percent: u8,
+        threshold: u8,
+        is_critical: bool,
+    },
+    FullCharge {
+        device_id: String,
+        device_name: String,
+    },
 }
 
 /// Outcome of probing a single hardware interface or wireless endpoint.

@@ -4,6 +4,7 @@ mod autostart;
 mod backend;
 mod i18n;
 mod ipc;
+mod taskbar_widget;
 mod tray;
 mod ui;
 
@@ -11,8 +12,8 @@ use backend::DaemonBackend;
 use eframe::egui;
 use ipc::HudClient;
 
-pub(crate) const HUD_WIDTH: f32 = 360.0;
-pub(crate) const HUD_HEIGHT: f32 = 540.0;
+pub(crate) const HUD_WIDTH: f32 = 368.0;
+pub(crate) const HUD_HEIGHT: f32 = 590.0;
 pub(crate) const MINI_HEIGHT: f32 = 42.0;
 pub(crate) const MINI_MIN_WIDTH: f32 = 120.0;
 pub(crate) const MINI_MAX_WIDTH: f32 = 440.0;
@@ -287,6 +288,7 @@ fn main() -> eframe::Result<()> {
     rt.block_on(async move {
         let backend = DaemonBackend::new();
         tray::spawn_tray(backend.clone());
+        taskbar_widget::spawn_taskbar_widget(backend.clone());
         backend.run_daemon_loop(start_with_hud).await;
     });
 

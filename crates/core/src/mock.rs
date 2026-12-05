@@ -62,6 +62,7 @@ impl BatteryProvider for MockProvider {
                 updated_at_epoch: now,
                 estimated_hours_left: Some(42.5),
                 hidden: false,
+                sleeping: false,
             },
             DeviceBattery {
                 id: "mock:headphones".into(),
@@ -78,6 +79,7 @@ impl BatteryProvider for MockProvider {
                 updated_at_epoch: now,
                 estimated_hours_left: Some(18.0),
                 hidden: false,
+                sleeping: false,
             },
             DeviceBattery {
                 id: "mock:earbuds".into(),
@@ -110,6 +112,7 @@ impl BatteryProvider for MockProvider {
                 updated_at_epoch: now,
                 estimated_hours_left: None,
                 hidden: false,
+                sleeping: false,
             },
             DeviceBattery {
                 id: "mock:keyboard".into(),
@@ -130,6 +133,7 @@ impl BatteryProvider for MockProvider {
                 updated_at_epoch: now,
                 estimated_hours_left: None,
                 hidden: false,
+                sleeping: false,
             },
         ])
     }

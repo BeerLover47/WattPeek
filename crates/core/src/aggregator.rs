@@ -1,21 +1,27 @@
 use crate::config::AppConfig;
 use crate::model::{ChargingState, DeviceBattery, DeviceCategory, NotificationEvent};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_HISTORY_POINTS: usize = 60;
 const HYSTERESIS_LOW_RESET: u8 = 5;
 const HYSTERESIS_CRIT_RESET: u8 = 3;
+const FULL_CHARGE_RESET_THRESHOLD: u8 = 95;
+const SLEEP_CACHE_TTL_SECS: u64 = 86_400;
 
 #[derive(Debug, Default, Clone, Copy)]
 struct AlertState {
     low_sent: bool,
     critical_sent: bool,
+    seen_charging_or_below_full: bool,
+    full_sent: bool,
 }
 
 /// Aggregates devices from multiple providers, deduplicates, estimates runtime, and manages alert hysteresis.
 pub struct DeviceAggregator {
     history: HashMap<String, VecDeque<(u64, u8)>>,
     alerts: HashMap<String, AlertState>,
+    last_seen: HashMap<String, DeviceBattery>,
 }
 
 impl Default for DeviceAggregator {
@@ -29,6 +35,7 @@ impl DeviceAggregator {
         Self {
             history: HashMap::new(),
             alerts: HashMap::new(),
+            last_seen: HashMap::new(),
         }
     }
 
@@ -68,6 +75,20 @@ impl DeviceAggregator {
         raw_devices: Vec<DeviceBattery>,
         config: &AppConfig,
     ) -> (Vec<DeviceBattery>, Vec<NotificationEvent>) {
+        let now_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        self.ingest_at(raw_devices, config, now_epoch)
+    }
+
+    /// Deterministic variant of [`Self::ingest`] using an explicit `now_epoch` for cache TTL evaluation.
+    pub fn ingest_at(
+        &mut self,
+        raw_devices: Vec<DeviceBattery>,
+        config: &AppConfig,
+        now_epoch: u64,
+    ) -> (Vec<DeviceBattery>, Vec<NotificationEvent>) {
         let mut merged: HashMap<String, DeviceBattery> = HashMap::new();
 
         for dev in raw_devices {
@@ -101,8 +122,11 @@ impl DeviceAggregator {
 
         let mut devices: Vec<DeviceBattery> = merged.into_values().collect();
         let mut notifications = Vec::new();
+        let mut active_ids = HashSet::with_capacity(devices.len());
+        let mut active_dedup_keys = HashSet::with_capacity(devices.len());
 
         for dev in &mut devices {
+            dev.sleeping = false;
             if dev.category == DeviceCategory::Headphones
                 && (!dev.sub_batteries.is_empty()
                     || dev
@@ -124,27 +148,60 @@ impl DeviceAggregator {
                 dev.category.label(config.language).to_string()
             };
 
-            if let Some(alias) = config.aliases.get(&dev.id) {
-                dev.alias = Some(alias.clone());
-            }
+            dev.alias = config.aliases.get(&dev.id).cloned();
             dev.hidden = config.hidden_devices.contains(&dev.id);
+
+            active_ids.insert(dev.id.clone());
+            active_dedup_keys.insert(Self::dedup_key(dev));
 
             if let Some(pct) = dev.percent {
                 self.record_history(&dev.id, dev.updated_at_epoch, pct, dev.charging);
                 if dev.estimated_hours_left.is_none() {
                     dev.estimated_hours_left = self.estimate_hours_left(&dev.id, pct, dev.charging);
                 }
-                if config.notifications_enabled && !dev.hidden {
-                    if let Some(event) = self.evaluate_alert(dev, pct, config) {
-                        notifications.push(event);
-                    }
+                if !dev.id.starts_with("mock:") {
+                    self.last_seen.insert(dev.id.clone(), dev.clone());
                 }
+                if let Some(event) = self.evaluate_alert(dev, pct, config) {
+                    notifications.push(event);
+                }
+            }
+        }
+
+        // Prune sleeping cache entries older than 24 hours.
+        self.last_seen
+            .retain(|_, cached| now_epoch.saturating_sub(cached.updated_at_epoch) <= SLEEP_CACHE_TTL_SECS);
+
+        if config.show_sleeping && !config.demo_mode {
+            for (id, cached) in &self.last_seen {
+                if active_ids.contains(id) || active_dedup_keys.contains(&Self::dedup_key(cached)) {
+                    continue;
+                }
+                let mut sleeping_dev = cached.clone();
+                sleeping_dev.sleeping = true;
+                sleeping_dev.charging = ChargingState::Unknown;
+                sleeping_dev.estimated_hours_left = None;
+                sleeping_dev.name = if config.show_device_names {
+                    sleeping_dev
+                        .raw_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| sleeping_dev.category.label(config.language))
+                        .to_string()
+                } else {
+                    sleeping_dev.category.label(config.language).to_string()
+                };
+                sleeping_dev.alias = config.aliases.get(&sleeping_dev.id).cloned();
+                sleeping_dev.hidden = config.hidden_devices.contains(&sleeping_dev.id);
+                devices.push(sleeping_dev);
             }
         }
 
         devices.sort_by(|a, b| {
             a.hidden
                 .cmp(&b.hidden)
+                .then_with(|| a.sleeping.cmp(&b.sleeping))
                 .then_with(|| {
                     a.percent
                         .unwrap_or(u8::MAX)
@@ -203,9 +260,48 @@ impl DeviceAggregator {
         percent: u8,
         config: &AppConfig,
     ) -> Option<NotificationEvent> {
+        if dev.sleeping {
+            return None;
+        }
+
         let state = self.alerts.entry(dev.id.clone()).or_default();
 
-        if dev.charging == ChargingState::Charging || dev.charging == ChargingState::Full {
+        if percent < FULL_CHARGE_RESET_THRESHOLD {
+            state.full_sent = false;
+        }
+
+        let is_full = dev.charging == ChargingState::Full
+            || (dev.charging == ChargingState::Charging && percent >= 100);
+
+        if is_full {
+            if percent > config.critical_threshold.saturating_add(HYSTERESIS_CRIT_RESET) {
+                state.critical_sent = false;
+            }
+            if percent > config.low_threshold.saturating_add(HYSTERESIS_LOW_RESET) {
+                state.low_sent = false;
+            }
+            if state.seen_charging_or_below_full
+                && !state.full_sent
+                && config.notifications_enabled
+                && config.notify_full_charge
+                && !dev.hidden
+                && !dev.id.starts_with("mock:")
+            {
+                state.full_sent = true;
+                state.seen_charging_or_below_full = false;
+                return Some(NotificationEvent::FullCharge {
+                    device_id: dev.id.clone(),
+                    device_name: dev.display_name().to_string(),
+                });
+            }
+            return None;
+        }
+
+        if dev.charging == ChargingState::Charging || percent < 100 {
+            state.seen_charging_or_below_full = true;
+        }
+
+        if dev.charging == ChargingState::Charging {
             if percent > config.critical_threshold.saturating_add(HYSTERESIS_CRIT_RESET) {
                 state.critical_sent = false;
             }
@@ -222,10 +318,14 @@ impl DeviceAggregator {
             state.critical_sent = false;
         }
 
+        if !config.notifications_enabled || dev.hidden {
+            return None;
+        }
+
         if percent <= config.critical_threshold && !state.critical_sent {
             state.critical_sent = true;
             state.low_sent = true;
-            return Some(NotificationEvent {
+            return Some(NotificationEvent::LowBattery {
                 device_id: dev.id.clone(),
                 device_name: dev.display_name().to_string(),
                 percent,
@@ -236,7 +336,7 @@ impl DeviceAggregator {
 
         if percent <= config.low_threshold && !state.low_sent {
             state.low_sent = true;
-            return Some(NotificationEvent {
+            return Some(NotificationEvent::LowBattery {
                 device_id: dev.id.clone(),
                 device_name: dev.display_name().to_string(),
                 percent,
@@ -277,6 +377,7 @@ mod tests {
             updated_at_epoch: epoch,
             estimated_hours_left: None,
             hidden: false,
+            sleeping: false,
         }
     }
 
@@ -353,7 +454,13 @@ mod tests {
             &cfg,
         );
         assert_eq!(alerts1.len(), 1);
-        assert!(!alerts1[0].is_critical);
+        assert!(matches!(
+            alerts1[0],
+            NotificationEvent::LowBattery {
+                is_critical: false,
+                ..
+            }
+        ));
 
         // Bounce to 26% (still inside hysteresis <= 30%) and back to 22% -> no duplicate alert
         let (_, alerts2) = agg.ingest(
@@ -372,7 +479,13 @@ mod tests {
             &cfg,
         );
         assert_eq!(alerts4.len(), 1);
-        assert!(alerts4[0].is_critical);
+        assert!(matches!(
+            alerts4[0],
+            NotificationEvent::LowBattery {
+                is_critical: true,
+                ..
+            }
+        ));
 
         let mut charging = make_dev("m1", None, DeviceCategory::Mouse, 35, "hid", 500);
         charging.charging = ChargingState::Charging;
@@ -384,7 +497,13 @@ mod tests {
             &cfg,
         );
         assert_eq!(alerts6.len(), 1);
-        assert!(!alerts6[0].is_critical);
+        assert!(matches!(
+            alerts6[0],
+            NotificationEvent::LowBattery {
+                is_critical: false,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -416,5 +535,106 @@ mod tests {
         });
         let (devs, _) = agg.ingest(vec![dev], &cfg);
         assert_eq!(devs[0].category, DeviceCategory::Earbuds);
+    }
+
+    #[test]
+    fn sleeping_device_retained_hidden_and_cleared_on_wakeup() {
+        let mut agg = DeviceAggregator::new();
+        let mut cfg = AppConfig {
+            show_sleeping: true,
+            ..Default::default()
+        };
+
+        let mut mouse = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 65, "hid", 1_000);
+        mouse.charging = ChargingState::Charging;
+        let (devs1, _) = agg.ingest_at(vec![mouse], &cfg, 1_000);
+        assert_eq!(devs1.len(), 1);
+        assert!(!devs1[0].sleeping);
+
+        // Next poll: mouse disappears (went to sleep), keyboard is active.
+        let kbd = make_dev("hid:k1", Some("Keyboard A"), DeviceCategory::Keyboard, 90, "hid", 1_300);
+        let (devs2, alerts2) = agg.ingest_at(vec![kbd], &cfg, 1_300);
+        assert!(alerts2.is_empty());
+        assert_eq!(devs2.len(), 2);
+        // Active device sorted first, sleeping device second.
+        assert_eq!(devs2[0].id, "hid:k1");
+        assert!(!devs2[0].sleeping);
+        assert_eq!(devs2[1].id, "hid:m1");
+        assert!(devs2[1].sleeping);
+        assert_eq!(devs2[1].percent, Some(65));
+        assert_eq!(devs2[1].charging, ChargingState::Unknown);
+        assert_eq!(devs2[1].updated_at_epoch, 1_000);
+
+        // With show_sleeping = false, sleeping device is omitted.
+        cfg.show_sleeping = false;
+        let (devs3, _) = agg.ingest_at(vec![], &cfg, 1_400);
+        assert!(devs3.is_empty());
+
+        // Re-enable show_sleeping and wake the mouse up -> mouse sleeping cleared, keyboard now sleeping.
+        cfg.show_sleeping = true;
+        let woke = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 64, "hid", 1_500);
+        let (devs4, _) = agg.ingest_at(vec![woke], &cfg, 1_500);
+        assert_eq!(devs4.len(), 2);
+        assert_eq!(devs4[0].id, "hid:m1");
+        assert!(!devs4[0].sleeping);
+        assert_eq!(devs4[0].percent, Some(64));
+        assert_eq!(devs4[1].id, "hid:k1");
+        assert!(devs4[1].sleeping);
+
+        // After > 24 hours without polling, sleeping cache entry is pruned.
+        let (devs5, _) = agg.ingest_at(vec![], &cfg, 1_500 + SLEEP_CACHE_TTL_SECS + 1);
+        assert!(devs5.is_empty());
+    }
+
+    #[test]
+    fn full_charge_notification_fires_once_with_hysteresis() {
+        let mut agg = DeviceAggregator::new();
+        let cfg = AppConfig::default();
+
+        // Charging at 90% -> arms full-charge detector, no alert yet.
+        let mut d1 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 90, "hid", 100);
+        d1.charging = ChargingState::Charging;
+        let (_, alerts1) = agg.ingest_at(vec![d1], &cfg, 100);
+        assert!(alerts1.is_empty());
+
+        // Reaches 100% while charging -> fires FullCharge once.
+        let mut d2 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 200);
+        d2.charging = ChargingState::Charging;
+        let (_, alerts2) = agg.ingest_at(vec![d2], &cfg, 200);
+        assert_eq!(
+            alerts2,
+            vec![NotificationEvent::FullCharge {
+                device_id: "hid:m1".into(),
+                device_name: "Mouse".into(),
+            }]
+        );
+
+        // Stays Full at 100% -> no duplicate alert.
+        let mut d3 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 300);
+        d3.charging = ChargingState::Full;
+        let (_, alerts3) = agg.ingest_at(vec![d3], &cfg, 300);
+        assert!(alerts3.is_empty());
+
+        // Brief dip to 97% discharging and back to 100% Full -> still suppressed (>= 95%).
+        let d4 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 97, "hid", 400);
+        let (_, alerts4) = agg.ingest_at(vec![d4], &cfg, 400);
+        assert!(alerts4.is_empty());
+
+        let mut d5 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 500);
+        d5.charging = ChargingState::Full;
+        let (_, alerts5) = agg.ingest_at(vec![d5], &cfg, 500);
+        assert!(alerts5.is_empty());
+
+        // Discharges below 95% (to 94%) -> resets hysteresis.
+        let d6 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 94, "hid", 600);
+        let (_, alerts6) = agg.ingest_at(vec![d6], &cfg, 600);
+        assert!(alerts6.is_empty());
+
+        // Charges back to Full -> fires FullCharge again.
+        let mut d7 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 700);
+        d7.charging = ChargingState::Full;
+        let (_, alerts7) = agg.ingest_at(vec![d7], &cfg, 700);
+        assert_eq!(alerts7.len(), 1);
+        assert!(matches!(alerts7[0], NotificationEvent::FullCharge { .. }));
     }
 }

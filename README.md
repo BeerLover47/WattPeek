@@ -1,6 +1,6 @@
 **English** | [Русский](README.ru.md)
 
-# WattPeek `0.1.5 Beta`
+# WattPeek `0.1.7 Beta`
 
 Cross-platform battery monitor for wireless and USB devices (headsets, TWS earbuds, mice, keyboards, gamepads) written in Rust for **Windows** and **Ubuntu (Linux)**.
 
@@ -8,8 +8,10 @@ Cross-platform battery monitor for wireless and USB devices (headsets, TWS earbu
 
 - **2×2 Ring Tiles HUD** — circular progress rings fitting up to 6 devices cleanly without scrolling (and smooth scrolling for 7+ devices).
 - **Gaming Overlay (Windows)** — semi-transparent, click-through always-on-top mini-bar with 6 screen anchor presets (`↖ ↑ ↗` / `↙ ↓ ↘`) and free manual drag in **Settings** (click WattPeek in the system tray to restore the full HUD).
+- **Taskbar Battery Widget (Windows)** — native transparent widget docked directly on the taskbar next to the system tray showing live device icons and percentages (click to toggle HUD).
 - **Dynamic System Tray & Quick Menu** — live battery status icon and quick access to devices, overlay toggle, and settings.
-- **Silent Low-Battery Alerts** — unobtrusive notifications when a device runs low.
+- **Silent Low & Full-Battery Alerts** — unobtrusive notifications when a device runs low or finishes charging to 100%.
+- **Sleeping Devices (`Last Seen`)** — caches inactive wireless devices for 24 hours so you can still check their last known battery level.
 - **English / Russian UI** — switchable anytime in **Settings**.
 - **10 Color Themes** — available in **Developer Mode**.
 
@@ -17,11 +19,11 @@ Cross-platform battery monitor for wireless and USB devices (headsets, TWS earbu
 
 Download the latest build for your operating system (or browse all **[Releases](https://github.com/BeerLover47/WattPeek/releases)**):
 
-- **Windows:** [WattPeek.zip](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-windows-x64.zip) — extract and run `WattPeek.exe`.
+- **Windows:** [WattPeek.zip](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip) — extract and run `WattPeek.exe`.
 - **Ubuntu / Debian:**
-  - [WattPeek.deb](https://github.com/BeerLover47/WattPeek/releases/latest/download/wattpeek_0.1.5-beta_amd64.deb) — one-command installation (installs the app, menu shortcut, icon, and `udev` rules for USB dongles):
+  - [WattPeek.deb](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) — one-command installation (installs the app, menu shortcut, icon, and `udev` rules for USB dongles):
     ```bash
-    sudo apt install ./wattpeek_*.deb
+    sudo apt install ./WattPeek.deb
     ```
   - or the portable archive [WattPeek-linux-x64.tar.gz](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-linux-x64.tar.gz).
 

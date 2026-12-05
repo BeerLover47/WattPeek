@@ -4,6 +4,8 @@ use battmon_core::{
     AppConfig, ChargingState, DeviceBattery, DeviceCategory, DiagnosticSnapshot, OverlayPosition,
     ProbeOutcome, UiLanguage, UiTheme,
 };
+#[cfg(target_os = "windows")]
+use battmon_core::TaskbarPosition;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, Frame,
     Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Vec2, ViewportCommand,
@@ -301,7 +303,7 @@ impl LayoutStyle {
             show_panel_bg: true,
             show_panel_border: true,
             show_btn_border: false,
-            transparent_idle_btn: false,
+            transparent_idle_btn: true,
             square_knob: false,
             use_mono_labels: false,
             compact_spacing: false,
@@ -438,6 +440,7 @@ pub struct WattPeekApp {
     last_applied_preset: Option<OverlayPosition>,
     last_saved_mini_pos: Option<[f32; 2]>,
     saved_hud_pos: Option<Pos2>,
+    animated_pct: std::collections::HashMap<String, f32>,
 }
 
 impl WattPeekApp {
@@ -479,6 +482,7 @@ impl WattPeekApp {
             last_applied_preset: None,
             last_saved_mini_pos: initial_cfg.mini_pos,
             saved_hud_pos: None,
+            animated_pct: std::collections::HashMap::new(),
         }
     }
 }
@@ -585,6 +589,7 @@ fn level_color(pct: Option<u8>, charging: ChargingState, is_light: bool) -> Colo
 #[derive(Clone, Copy)]
 enum HeaderIcon {
     Refresh,
+    #[cfg(target_os = "windows")]
     MiniBar,
     Check,
     Settings,
@@ -650,6 +655,7 @@ fn header_icon_button(
                 .collect();
             p.add(egui::Shape::line(pts, s));
         }
+        #[cfg(target_os = "windows")]
         HeaderIcon::MiniBar => {
             let pill = Rect::from_center_size(c, Vec2::new(12.0, 6.2));
             p.rect_stroke(pill, CornerRadius::same(3), s, egui::StrokeKind::Middle);
@@ -748,136 +754,150 @@ fn action_pill_button(
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn draw_category_icon(painter: &egui::Painter, rect: Rect, category: DeviceCategory, color: Color32) {
-    draw_category_icon_scaled(painter, rect, category, color, 1.0);
-}
-
 fn draw_category_icon_scaled(
     painter: &egui::Painter,
     rect: Rect,
     category: DeviceCategory,
     color: Color32,
+    bg_cutout: Color32,
     k: f32,
 ) {
     let c = rect.center();
-    let stroke = Stroke::new((1.6_f32 * k).max(1.25_f32), color);
     match category {
         DeviceCategory::Mouse => {
-            let body = Rect::from_center_size(c, Vec2::new(12.0 * k, 17.0 * k));
-            painter.rect_stroke(
+            let body = Rect::from_center_size(c, Vec2::new(14.0 * k, 21.0 * k));
+            painter.rect_filled(
                 body,
-                CornerRadius::same((6.0 * k).round().max(2.0) as u8),
-                stroke,
-                egui::StrokeKind::Middle,
+                CornerRadius::same((7.0 * k).round().max(2.0) as u8),
+                color,
             );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x, body.top() + 3.5 * k),
-                    Pos2::new(c.x, body.top() + 7.5 * k),
-                ],
-                stroke,
+            let wheel = Rect::from_center_size(
+                Pos2::new(c.x, body.top() + 5.8 * k),
+                Vec2::new((2.2 * k).max(1.2), (4.6 * k).max(2.4)),
+            );
+            painter.rect_filled(
+                wheel,
+                CornerRadius::same((1.1 * k).round().max(1.0) as u8),
+                bg_cutout,
             );
         }
         DeviceCategory::Keyboard => {
-            let body = Rect::from_center_size(c, Vec2::new(18.0 * k, 12.0 * k));
-            painter.rect_stroke(
+            let body = Rect::from_center_size(c, Vec2::new(22.0 * k, 14.0 * k));
+            painter.rect_filled(
                 body,
                 CornerRadius::same((3.0 * k).round().max(1.0) as u8),
-                stroke,
-                egui::StrokeKind::Middle,
+                color,
             );
-            for dx in [-4.5, 0.0, 4.5] {
-                painter.circle_filled(Pos2::new(c.x + dx * k, c.y - 1.5 * k), 0.95_f32 * k, color);
+            let key_size = Vec2::new((2.8 * k).max(1.4), (2.0 * k).max(1.1));
+            for row_y in [c.y - 3.6 * k, c.y - 0.2 * k] {
+                for dx in [-6.6_f32, -2.2, 2.2, 6.6] {
+                    let key_rect =
+                        Rect::from_center_size(Pos2::new(c.x + dx * k, row_y), key_size);
+                    painter.rect_filled(key_rect, CornerRadius::same(1), bg_cutout);
+                }
             }
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 4.0 * k, c.y + 2.4 * k),
-                    Pos2::new(c.x + 4.0 * k, c.y + 2.4 * k),
-                ],
-                stroke,
+            let space_rect = Rect::from_center_size(
+                Pos2::new(c.x, c.y + 3.4 * k),
+                Vec2::new((10.5 * k).max(4.5), (2.0 * k).max(1.1)),
             );
+            painter.rect_filled(space_rect, CornerRadius::same(1), bg_cutout);
         }
         DeviceCategory::Headphones => {
-            let r = 7.5_f32 * k;
-            let points: Vec<Pos2> = (0..=16)
+            let r = 8.2_f32 * k;
+            let band_stroke = Stroke::new((2.4_f32 * k).max(1.4_f32), color);
+            let points: Vec<Pos2> = (0..=18)
                 .map(|i| {
-                    let a = std::f32::consts::PI + (i as f32 / 16.0) * std::f32::consts::PI;
-                    Pos2::new(c.x + r * a.cos(), c.y + 1.0 * k + r * a.sin())
+                    let a = std::f32::consts::PI + (i as f32 / 18.0) * std::f32::consts::PI;
+                    Pos2::new(c.x + r * a.cos(), c.y + 1.5 * k + r * a.sin())
                 })
                 .collect();
-            painter.add(egui::Shape::line(points, stroke));
-            painter.rect_stroke(
+            painter.add(egui::Shape::line(points, band_stroke));
+            let cup_rad = CornerRadius::same((2.2 * k).round().max(1.0) as u8);
+            painter.rect_filled(
                 Rect::from_min_size(
-                    Pos2::new(c.x - 9.0 * k, c.y + 0.5 * k),
-                    Vec2::new(3.8 * k, 7.0 * k),
+                    Pos2::new(c.x - 10.2 * k, c.y - 0.5 * k),
+                    Vec2::new(4.6 * k, 8.6 * k),
                 ),
-                CornerRadius::same(1),
-                stroke,
-                egui::StrokeKind::Middle,
+                cup_rad,
+                color,
             );
-            painter.rect_stroke(
+            painter.rect_filled(
                 Rect::from_min_size(
-                    Pos2::new(c.x + 5.2 * k, c.y + 0.5 * k),
-                    Vec2::new(3.8 * k, 7.0 * k),
+                    Pos2::new(c.x + 5.6 * k, c.y - 0.5 * k),
+                    Vec2::new(4.6 * k, 8.6 * k),
                 ),
-                CornerRadius::same(1),
-                stroke,
-                egui::StrokeKind::Middle,
+                cup_rad,
+                color,
             );
         }
         DeviceCategory::Earbuds => {
-            // Left TWS earbud: capsule head + eartip + downward stem
-            painter.circle_stroke(Pos2::new(c.x - 4.4 * k, c.y - 3.0 * k), 2.7_f32 * k, stroke);
-            painter.circle_filled(Pos2::new(c.x - 7.1 * k, c.y - 3.3 * k), 1.35_f32 * k, color);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 4.1 * k, c.y - 0.3 * k),
-                    Pos2::new(c.x - 3.6 * k, c.y + 7.2 * k),
-                ],
-                stroke,
-            );
-            // Right TWS earbud: capsule head + eartip + downward stem
-            painter.circle_stroke(Pos2::new(c.x + 4.4 * k, c.y - 3.0 * k), 2.7_f32 * k, stroke);
-            painter.circle_filled(Pos2::new(c.x + 7.1 * k, c.y - 3.3 * k), 1.35_f32 * k, color);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x + 4.1 * k, c.y - 0.3 * k),
-                    Pos2::new(c.x + 3.6 * k, c.y + 7.2 * k),
-                ],
-                stroke,
-            );
+            let stem_w = (2.2_f32 * k).max(1.3_f32);
+            let stem_stroke = Stroke::new(stem_w, color);
+            // Left TWS earbud: filled head + eartip nub + angled stem
+            let l_head = Pos2::new(c.x - 4.8 * k, c.y - 3.2 * k);
+            painter.circle_filled(l_head, 3.4_f32 * k, color);
+            painter.circle_filled(Pos2::new(c.x - 7.6 * k, c.y - 3.4 * k), 1.6_f32 * k, color);
+            painter.circle_filled(l_head, (0.9_f32 * k).max(0.6_f32), bg_cutout);
+            let l_tip = Pos2::new(c.x - 3.2 * k, c.y + 7.2 * k);
+            painter.line_segment([Pos2::new(c.x - 4.2 * k, c.y - 0.8 * k), l_tip], stem_stroke);
+            painter.circle_filled(l_tip, stem_w * 0.5, color);
+
+            // Right TWS earbud: filled head + eartip nub + angled stem
+            let r_head = Pos2::new(c.x + 4.8 * k, c.y - 3.2 * k);
+            painter.circle_filled(r_head, 3.4_f32 * k, color);
+            painter.circle_filled(Pos2::new(c.x + 7.6 * k, c.y - 3.4 * k), 1.6_f32 * k, color);
+            painter.circle_filled(r_head, (0.9_f32 * k).max(0.6_f32), bg_cutout);
+            let r_tip = Pos2::new(c.x + 3.2 * k, c.y + 7.2 * k);
+            painter.line_segment([Pos2::new(c.x + 4.2 * k, c.y - 0.8 * k), r_tip], stem_stroke);
+            painter.circle_filled(r_tip, stem_w * 0.5, color);
         }
         DeviceCategory::Gamepad => {
-            let body = Rect::from_center_size(c, Vec2::new(18.0 * k, 11.5 * k));
-            painter.rect_stroke(
+            let body = Rect::from_center_size(c, Vec2::new(22.0 * k, 14.0 * k));
+            painter.rect_filled(
                 body,
-                CornerRadius::same((4.0 * k).round().max(2.0) as u8),
-                stroke,
-                egui::StrokeKind::Middle,
+                CornerRadius::same((5.0 * k).round().max(2.0) as u8),
+                color,
             );
-            painter.line_segment(
-                [Pos2::new(c.x - 5.5 * k, c.y), Pos2::new(c.x - 2.5 * k, c.y)],
-                stroke,
+            let dpad = Pos2::new(c.x - 5.2 * k, c.y);
+            let arm_w = (1.8 * k).max(1.1);
+            let arm_l = 5.2 * k;
+            painter.rect_filled(
+                Rect::from_center_size(dpad, Vec2::new(arm_l, arm_w)),
+                CornerRadius::ZERO,
+                bg_cutout,
             );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 4.0 * k, c.y - 1.5 * k),
-                    Pos2::new(c.x - 4.0 * k, c.y + 1.5 * k),
-                ],
-                stroke,
+            painter.rect_filled(
+                Rect::from_center_size(dpad, Vec2::new(arm_w, arm_l)),
+                CornerRadius::ZERO,
+                bg_cutout,
             );
-            painter.circle_filled(Pos2::new(c.x + 4.0 * k, c.y - 1.0 * k), 1.1_f32 * k, color);
-            painter.circle_filled(Pos2::new(c.x + 5.8 * k, c.y + 1.0 * k), 1.1_f32 * k, color);
+            let rx = c.x + 5.2 * k;
+            let ry = c.y;
+            let dot_r = (1.05_f32 * k).max(0.75_f32);
+            for (dx, dy) in [(0.0, -2.2), (0.0, 2.2), (-2.2, 0.0), (2.2, 0.0)] {
+                painter.circle_filled(Pos2::new(rx + dx * k, ry + dy * k), dot_r, bg_cutout);
+            }
         }
         DeviceCategory::Stylus | DeviceCategory::Other => {
-            let body = Rect::from_center_size(c, Vec2::new(10.5 * k, 17.0 * k));
-            painter.rect_stroke(
-                body,
-                CornerRadius::same((2.0 * k).round().max(1.0) as u8),
-                stroke,
-                egui::StrokeKind::Middle,
+            let nub = Rect::from_center_size(
+                Pos2::new(c.x, c.y - 9.2 * k),
+                Vec2::new(5.0 * k, 2.2 * k),
             );
-            painter.circle_filled(Pos2::new(c.x, body.bottom() - 3.0 * k), 1.0_f32 * k, color);
+            painter.rect_filled(nub, CornerRadius::same(1), color);
+            let body = Rect::from_center_size(
+                Pos2::new(c.x, c.y + 0.8 * k),
+                Vec2::new(11.5 * k, 17.5 * k),
+            );
+            painter.rect_filled(
+                body,
+                CornerRadius::same((3.0 * k).round().max(1.0) as u8),
+                color,
+            );
+            let detail = Rect::from_center_size(
+                Pos2::new(c.x, c.y + 0.8 * k),
+                Vec2::new(5.5 * k, (2.2 * k).max(1.2)),
+            );
+            painter.rect_filled(detail, CornerRadius::same(1), bg_cutout);
         }
     }
 }
@@ -1081,7 +1101,7 @@ impl WattPeekApp {
             let mut start_drag = false;
 
             if let Some(tex) = &self.logo_texture {
-                let logo_sz = if style.compact_spacing { 18.0 } else { 20.0 };
+                let logo_sz = if style.compact_spacing { 18.0 } else { 22.0 };
                 let logo_resp = ui
                     .add(
                         egui::Image::new((tex.id(), Vec2::splat(logo_sz)))
@@ -1095,7 +1115,7 @@ impl WattPeekApp {
                 ui.add_space(2.0);
             }
             let mut title_rt = RichText::new("WattPeek")
-                .size(if style.compact_spacing { 14.0 } else { 15.5 })
+                .size(if style.compact_spacing { 14.0 } else { 16.0 })
                 .strong()
                 .color(pal.text);
             if style.use_mono_labels {
@@ -1137,7 +1157,8 @@ impl WattPeekApp {
                 self.client.update_config(|c| c.demo_mode = !c.demo_mode);
             }
 
-            let drag_w = (ui.available_width() - (style.icon_btn_size * 4.0 + 20.0)).max(8.0);
+            let icon_count = if cfg!(target_os = "windows") { 4.0 } else { 3.0 };
+            let drag_w = (ui.available_width() - (style.icon_btn_size * icon_count + 20.0)).max(8.0);
             let (_, drag_resp) =
                 ui.allocate_exact_size(Vec2::new(drag_w, style.icon_btn_size), Sense::drag());
             let drag_resp = drag_resp.on_hover_cursor(CursorIcon::Grab);
@@ -1176,6 +1197,7 @@ impl WattPeekApp {
                         self.settings_scroll.reset();
                     }
                 }
+                #[cfg(target_os = "windows")]
                 if header_icon_button(
                     ui,
                     pal,
@@ -1261,88 +1283,197 @@ impl WattPeekApp {
 
             ui.add_space(2.0);
 
+            let mut notify_full = cfg.notify_full_charge;
+            if toggle_switch(
+                ui,
+                pal,
+                style,
+                i18n::notify_full_charge(lang),
+                &mut notify_full,
+            ) {
+                self.client
+                    .update_config(|c| c.notify_full_charge = notify_full);
+            }
+
+            let mut show_sleeping = cfg.show_sleeping;
+            if toggle_switch(
+                ui,
+                pal,
+                style,
+                i18n::show_sleeping_devices(lang),
+                &mut show_sleeping,
+            ) {
+                self.client
+                    .update_config(|c| c.show_sleeping = show_sleeping);
+            }
+
+            ui.add_space(2.0);
+
             let mut tray_pct = cfg.tray_show_percent;
             if toggle_switch(ui, pal, style, i18n::tray_percent(lang), &mut tray_pct) {
                 self.client
                     .update_config(|c| c.tray_show_percent = tray_pct);
             }
 
-            ui.add_space(4.0);
-            LayoutStyle::draw_divider(ui, pal);
-            ui.add_space(4.0);
+            #[cfg(target_os = "windows")]
+            {
+                let mut tb_widget = cfg.taskbar_widget;
+                if toggle_switch(
+                    ui,
+                    pal,
+                    style,
+                    i18n::taskbar_widget_label(lang),
+                    &mut tb_widget,
+                ) {
+                    self.client
+                        .update_config(|c| c.taskbar_widget = tb_widget);
+                }
 
-            let overlay_title = if style.use_mono_labels {
-                RichText::new(i18n::overlay_section_header(lang, true))
-                    .size(10.5)
-                    .monospace()
-                    .color(pal.muted)
-            } else {
-                RichText::new(i18n::overlay_section_header(lang, false))
-                    .size(11.5)
-                    .strong()
-                    .color(pal.text)
-            };
-            ui.label(overlay_title);
-
-            for row in [OverlayPosition::PRESETS_TOP, OverlayPosition::PRESETS_BOTTOM] {
-                ui.columns(3, |cols| {
-                    for (idx, preset) in row.into_iter().enumerate() {
-                        let selected = cfg.mini_position == preset;
-                        let colors = if selected {
-                            ButtonColors::primary(pal)
-                        } else {
-                            ButtonColors::neutral(pal)
-                        };
-                        let w = cols[idx].available_width();
-                        if action_pill_button(&mut cols[idx], style, preset.arrow(), colors, Some(w))
-                            .on_hover_text(preset.label(lang))
-                            .clicked()
-                        {
-                            self.client.update_config(|c| c.mini_position = preset);
+                if cfg.taskbar_widget {
+                    ui.columns(3, |cols| {
+                        let options = [
+                            (TaskbarPosition::Left, i18n::taskbar_pos_left(lang)),
+                            (TaskbarPosition::NearTray, i18n::taskbar_pos_near_tray(lang)),
+                            (TaskbarPosition::Custom, i18n::taskbar_pos_custom(lang)),
+                        ];
+                        for (idx, (pos, label)) in options.into_iter().enumerate() {
+                            let selected = cfg.taskbar_position == pos;
+                            let colors = if selected {
+                                ButtonColors::primary(pal)
+                            } else {
+                                ButtonColors::neutral(pal)
+                            };
+                            let w = cols[idx].available_width();
+                            if action_pill_button(&mut cols[idx], style, label, colors, Some(w))
+                                .clicked()
+                            {
+                                self.client.update_config(|c| {
+                                    c.taskbar_position = pos;
+                                    if pos == TaskbarPosition::Custom
+                                        && c.taskbar_custom_x.is_none()
+                                    {
+                                        c.taskbar_custom_x = Some(0.5);
+                                    }
+                                });
+                            }
                         }
+                    });
+
+                    if cfg.taskbar_position == TaskbarPosition::Custom {
+                        let mut pct = cfg.taskbar_custom_x.unwrap_or(0.5).clamp(0.0, 1.0) * 100.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().slider_width =
+                                (ui.available_width() - 52.0).max(120.0);
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut pct, 0.0..=100.0)
+                                        .fixed_decimals(0)
+                                        .suffix("%"),
+                                )
+                                .changed()
+                            {
+                                let ratio = (pct / 100.0).clamp(0.0, 1.0);
+                                self.client.update_config(|c| {
+                                    c.taskbar_position = TaskbarPosition::Custom;
+                                    c.taskbar_custom_x = Some(ratio);
+                                });
+                            }
+                        });
                     }
-                });
+
+                    ui.label(
+                        RichText::new(i18n::taskbar_drag_hint(lang))
+                            .size(10.5)
+                            .color(pal.muted),
+                    );
+                }
             }
 
-            ui.columns(2, |cols| {
-                let w0 = cols[0].available_width();
-                let custom_selected = cfg.mini_position == OverlayPosition::Custom;
-                let move_colors = if custom_selected {
-                    ButtonColors::primary(pal)
+            #[cfg(target_os = "windows")]
+            {
+                ui.add_space(4.0);
+                LayoutStyle::draw_divider(ui, pal);
+                ui.add_space(4.0);
+
+                let overlay_title = if style.use_mono_labels {
+                    RichText::new(i18n::overlay_section_header(lang, true))
+                        .size(10.5)
+                        .monospace()
+                        .color(pal.muted)
                 } else {
-                    ButtonColors::neutral(pal)
+                    RichText::new(i18n::overlay_section_header(lang, false))
+                        .size(11.5)
+                        .strong()
+                        .color(pal.text)
                 };
-                if action_pill_button(
-                    &mut cols[0],
-                    style,
-                    i18n::overlay_move_manually(lang),
-                    move_colors,
-                    Some(w0),
-                )
-                .clicked()
-                {
-                    self.enter_mini_mode(cols[0].ctx(), cfg, true);
+                ui.label(overlay_title);
+
+                for row in [OverlayPosition::PRESETS_TOP, OverlayPosition::PRESETS_BOTTOM] {
+                    ui.columns(3, |cols| {
+                        for (idx, preset) in row.into_iter().enumerate() {
+                            let selected = cfg.mini_position == preset;
+                            let colors = if selected {
+                                ButtonColors::primary(pal)
+                            } else {
+                                ButtonColors::neutral(pal)
+                            };
+                            let w = cols[idx].available_width();
+                            if action_pill_button(
+                                &mut cols[idx],
+                                style,
+                                preset.arrow(),
+                                colors,
+                                Some(w),
+                            )
+                            .on_hover_text(preset.label(lang))
+                            .clicked()
+                            {
+                                self.client.update_config(|c| c.mini_position = preset);
+                            }
+                        }
+                    });
                 }
 
-                let w1 = cols[1].available_width();
-                if action_pill_button(
-                    &mut cols[1],
-                    style,
-                    i18n::overlay_launch(lang),
-                    ButtonColors::neutral(pal),
-                    Some(w1),
-                )
-                .clicked()
-                {
-                    self.enter_mini_mode(cols[1].ctx(), cfg, false);
-                }
-            });
+                ui.columns(2, |cols| {
+                    let w0 = cols[0].available_width();
+                    let custom_selected = cfg.mini_position == OverlayPosition::Custom;
+                    let move_colors = if custom_selected {
+                        ButtonColors::primary(pal)
+                    } else {
+                        ButtonColors::neutral(pal)
+                    };
+                    if action_pill_button(
+                        &mut cols[0],
+                        style,
+                        i18n::overlay_move_manually(lang),
+                        move_colors,
+                        Some(w0),
+                    )
+                    .clicked()
+                    {
+                        self.enter_mini_mode(cols[0].ctx(), cfg, true);
+                    }
 
-            ui.label(
-                RichText::new(i18n::overlay_hint(lang))
-                    .size(10.5)
-                    .color(pal.muted),
-            );
+                    let w1 = cols[1].available_width();
+                    if action_pill_button(
+                        &mut cols[1],
+                        style,
+                        i18n::overlay_launch(lang),
+                        ButtonColors::neutral(pal),
+                        Some(w1),
+                    )
+                    .clicked()
+                    {
+                        self.enter_mini_mode(cols[1].ctx(), cfg, false);
+                    }
+                });
+
+                ui.label(
+                    RichText::new(i18n::overlay_hint(lang))
+                        .size(10.5)
+                        .color(pal.muted),
+                );
+            }
 
             ui.add_space(4.0);
             LayoutStyle::draw_divider(ui, pal);
@@ -1708,28 +1839,87 @@ impl WattPeekApp {
     ) {
         let lang = cfg.language;
         let accent = level_color(dev.percent, dev.charging, pal.is_light);
-        let pct_val = dev.percent.unwrap_or(0) as f32;
-        let frac = (pct_val / 100.0).clamp(0.0, 1.0);
+        let target = dev.percent.unwrap_or(0) as f32;
+        let dt = ui.ctx().input(|i| i.stable_dt).clamp(0.001, 0.05);
+        let cur = self
+            .animated_pct
+            .entry(dev.id.clone())
+            .or_insert(target * 0.65);
+        let diff = target - *cur;
+        if diff.abs() > 0.2 {
+            let factor = 1.0 - (-10.0_f32 * dt).exp();
+            *cur += diff * factor;
+            ui.ctx().request_repaint();
+        } else {
+            *cur = target;
+        }
+        let frac = (*cur / 100.0).clamp(0.0, 1.0);
+
+        let mut ring_accent = if dev.sleeping {
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 120)
+        } else {
+            accent
+        };
+
+        if dev.charging == ChargingState::Charging && !dev.sleeping {
+            let pulse = 0.5 + 0.5 * (ui.ctx().input(|i| i.time) as f32 * 2.8).sin();
+            let lift = pulse * 0.22;
+            let brighten = |ch: u8| -> u8 {
+                (ch as f32 + (255.0 - ch as f32) * lift)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
+            ring_accent = Color32::from_rgb(
+                brighten(accent.r()),
+                brighten(accent.g()),
+                brighten(accent.b()),
+            );
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
+
+        let card_fill = if dev.sleeping {
+            Color32::from_rgba_unmultiplied(pal.card.r(), pal.card.g(), pal.card.b(), 180)
+        } else {
+            pal.card
+        };
+        let card_border = if dev.sleeping {
+            Color32::from_rgba_unmultiplied(pal.border.r(), pal.border.g(), pal.border.b(), 120)
+        } else {
+            pal.border
+        };
+        let icon_color = if dev.sleeping { pal.muted } else { pal.text };
+        let pct_color = if dev.sleeping {
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150)
+        } else {
+            accent
+        };
 
         let resp = Frame::NONE
-            .fill(pal.card)
-            .stroke(Stroke::new(1.0_f32, pal.border))
+            .fill(card_fill)
+            .stroke(Stroke::new(1.0_f32, card_border))
             .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::symmetric(10, 8))
+            .inner_margin(Margin::symmetric(10, 9))
             .show(ui, |ui| {
                 ui.set_width((width - 20.0).max(96.0));
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.vertical_centered(|ui| {
-                    let ring_size = 52.0_f32;
+                    let ring_size = 74.0_f32;
                     let (ring_rect, _) =
                         ui.allocate_exact_size(Vec2::splat(ring_size), Sense::hover());
                     let c = ring_rect.center();
-                    let radius = 21.5_f32;
-                    let stroke_w = 4.0_f32;
+                    let radius = 30.0_f32;
+                    let stroke_w = 5.8_f32;
                     let p = ui.painter_at(ring_rect);
 
-                    p.circle_stroke(c, radius, Stroke::new(stroke_w, pal.bar_track));
+                    let track_col = if dev.percent.is_some() && !dev.sleeping {
+                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 48)
+                    } else {
+                        pal.bar_track
+                    };
+                    p.circle_stroke(c, radius, Stroke::new(stroke_w, track_col));
                     if dev.percent.is_some() && frac > 0.005 {
-                        let segs = ((frac * 36.0).ceil() as usize).max(4);
+                        let segs = ((frac * 44.0).ceil() as usize).max(4);
                         let start_a = -std::f32::consts::FRAC_PI_2;
                         let sweep = std::f32::consts::TAU * frac;
                         let pts: Vec<Pos2> = (0..=segs)
@@ -1739,29 +1929,42 @@ impl WattPeekApp {
                             })
                             .collect();
                         if let Some(&first) = pts.first() {
-                            p.circle_filled(first, stroke_w * 0.5, accent);
+                            p.circle_filled(first, stroke_w * 0.5, ring_accent);
                         }
                         if let Some(&last) = pts.last() {
-                            p.circle_filled(last, stroke_w * 0.5, accent);
+                            p.circle_filled(last, stroke_w * 0.5, ring_accent);
                         }
-                        p.add(egui::Shape::line(pts, Stroke::new(stroke_w, accent)));
+                        p.add(egui::Shape::line(pts, Stroke::new(stroke_w, ring_accent)));
                     }
 
-                    let icon_rect = Rect::from_center_size(c, Vec2::splat(20.0));
-                    draw_category_icon(&p, icon_rect, dev.category, pal.text);
+                    let icon_rect = Rect::from_center_size(c, Vec2::splat(30.0));
+                    draw_category_icon_scaled(
+                        &p,
+                        icon_rect,
+                        dev.category,
+                        icon_color,
+                        pal.card,
+                        1.15_f32,
+                    );
 
-                    ui.add_space(4.0);
+                    ui.add_space(2.0);
                     let pct_str = match dev.percent {
                         Some(v) if dev.charging == ChargingState::Charging => format!("{v}% ⚡"),
                         Some(v) => format!("{v}%"),
                         None => "--%".to_string(),
                     };
-                    ui.label(RichText::new(pct_str).size(15.5).strong().color(accent));
+                    ui.label(RichText::new(pct_str).size(18.5).strong().color(pct_color));
 
-                    ui.add_space(1.0);
-                    self.render_device_name_field(ui, pal, lang, dev, 11.5, true);
+                    self.render_device_name_field(ui, pal, lang, dev, 12.5, true);
 
-                    let sub = if !dev.sub_batteries.is_empty() {
+                    let sub = if dev.sleeping {
+                        let now_epoch = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let elapsed_secs = now_epoch.saturating_sub(dev.updated_at_epoch);
+                        i18n::sleeping_ago(lang, elapsed_secs)
+                    } else if !dev.sub_batteries.is_empty() {
                         dev.sub_batteries
                             .iter()
                             .take(2)
@@ -1771,7 +1974,7 @@ impl WattPeekApp {
                     } else {
                         i18n::connection_label(dev.connection, lang).to_string()
                     };
-                    ui.label(RichText::new(sub).size(10.0).color(pal.muted));
+                    ui.label(RichText::new(sub).size(10.5).color(pal.muted));
                 });
             })
             .response;
@@ -1915,7 +2118,10 @@ impl WattPeekApp {
         devices: &[DeviceBattery],
     ) {
         let lang = cfg.language;
-        let visible: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).collect();
+        let visible: Vec<&DeviceBattery> = devices
+            .iter()
+            .filter(|d| !d.hidden && !d.sleeping)
+            .collect();
         let shown = visible.len().min(5);
         let extra = visible.len().saturating_sub(5);
 
@@ -1925,7 +2131,7 @@ impl WattPeekApp {
         } else {
             let extra_w = if extra > 0 { 22.0 } else { 0.0 };
             let seps_w = shown.saturating_sub(1) as f32 * 13.0;
-            (26.0 + shown as f32 * 52.0 + seps_w + extra_w + lock_btn_w)
+            (26.0 + shown as f32 * 54.0 + seps_w + extra_w + lock_btn_w)
                 .clamp(crate::MINI_MIN_WIDTH, crate::MINI_MAX_WIDTH)
         };
 
@@ -2044,7 +2250,8 @@ impl WattPeekApp {
                                 icon_rect,
                                 dev.category,
                                 icon_col,
-                                0.78_f32,
+                                pal.shell,
+                                0.72_f32,
                             );
 
                             let pct_text = match dev.percent {
@@ -2056,7 +2263,7 @@ impl WattPeekApp {
                             };
                             ui.label(
                                 RichText::new(pct_text)
-                                    .size(12.0)
+                                    .size(12.5)
                                     .strong()
                                     .color(accent),
                             );
@@ -2123,7 +2330,7 @@ impl WattPeekApp {
         } else {
             let mut rt = RichText::new(dev.display_name())
                 .size(font_size)
-                .color(pal.text);
+                .color(if dev.sleeping { pal.muted } else { pal.text });
             if strong {
                 rt = rt.strong();
             }
@@ -2184,7 +2391,7 @@ impl WattPeekApp {
     ) {
         let lang = cfg.language;
         let count = devices.iter().filter(|d| !d.hidden).count();
-        ui.horizontal(|ui| {
+        ui.vertical_centered(|ui| {
             let mut count_rt = RichText::new(i18n::footer_devices_count(lang, count, cfg.dev_mode))
                 .size(10.5)
                 .color(pal.muted);

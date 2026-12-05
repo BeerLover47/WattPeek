@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.1.7-beta] - 2026-12-05
+
+### Added
+- **Windows Taskbar Battery Widget** — native transparent widget docked directly on the Windows 10/11 taskbar to the left of the system tray chevron showing live device icons and percentages; auto-adapts to dark/light taskbar themes, auto-hides in fullscreen apps, clicks to toggle the HUD, and can be toggled in Settings.
+- **Sleeping devices (`Last Seen` 24h cache)** — remembers recently seen wireless devices for up to 24 hours when they go to sleep (`Sleeping · 12m ago`), with a toggle in Settings.
+- **"Charged to 100%" notification** — desktop alert when a charging device reaches 100% (with hysteresis to avoid repeated alerts), with a toggle in Settings.
+- **Micro-animations** — smooth progress ring fill transitions and subtle charging pulse animations.
+
+### Changed
+- **Redesigned 2×2 Ring Tiles HUD & Overlay** — larger bold progress rings with tinted tracks, crisp filled white device icons, larger percentage typography, clean frameless header buttons, centered footer, and a cleaner single-border overlay.
+- **Linux UI polish** — hides Windows-only click-through gaming overlay controls on Linux builds.
+- **Simplified release artifact filenames** — Windows and Debian/Ubuntu packages now use permanent unversioned release names (`WattPeek.zip` and `WattPeek.deb`).
+
 ## [v0.1.5-beta] - 2026-12-03
 
 ### Added
@@ -63,7 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HUD with 5 layouts, 10 color themes, system tray integration, background daemon, and `--tray` / `--diag` CLI flags.
 - Top-level launchers (`windows/WattPeek.bat`, `linux/start.sh`) and GitHub Actions release packaging (`.exe`, `.deb`, `.tar.gz`).
 
-[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.1.5-beta...HEAD
+[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.1.7-beta...HEAD
+[v0.1.7-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.5-beta...v0.1.7-beta
 [v0.1.5-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.4-beta...v0.1.5-beta
 [v0.1.4-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.31-beta...v0.1.4-beta
 [v0.1.31-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.3-beta...v0.1.31-beta

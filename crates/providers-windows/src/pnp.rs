@@ -329,6 +329,7 @@ fn build_pnp_outcome(
             updated_at_epoch: now,
             estimated_hours_left: None,
             hidden: false,
+            sleeping: false,
         });
 
         outcome.probes.push(make_probe(

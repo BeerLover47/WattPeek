@@ -160,6 +160,16 @@ impl OverlayPosition {
     }
 }
 
+/// Horizontal anchor preset (or custom dragged position) for the Windows taskbar battery widget.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarPosition {
+    Left,
+    #[default]
+    NearTray,
+    Custom,
+}
+
 /// Persistent user configuration for WattPeek.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -168,6 +178,8 @@ pub struct AppConfig {
     pub low_threshold: u8,
     pub critical_threshold: u8,
     pub notifications_enabled: bool,
+    pub show_sleeping: bool,
+    pub notify_full_charge: bool,
     pub demo_mode: bool,
     pub dev_mode: bool,
     pub language: UiLanguage,
@@ -177,6 +189,9 @@ pub struct AppConfig {
     pub show_telemetry: bool,
     pub fast_polling: bool,
     pub tray_show_percent: bool,
+    pub taskbar_widget: bool,
+    pub taskbar_position: TaskbarPosition,
+    pub taskbar_custom_x: Option<f32>,
     pub tray_device_id: Option<String>,
     pub mini_mode: bool,
     pub mini_position: OverlayPosition,
@@ -192,6 +207,8 @@ impl Default for AppConfig {
             low_threshold: 25,
             critical_threshold: 10,
             notifications_enabled: true,
+            show_sleeping: true,
+            notify_full_charge: true,
             demo_mode: false,
             dev_mode: false,
             language: UiLanguage::En,
@@ -201,6 +218,9 @@ impl Default for AppConfig {
             show_telemetry: false,
             fast_polling: false,
             tray_show_percent: false,
+            taskbar_widget: true,
+            taskbar_position: TaskbarPosition::NearTray,
+            taskbar_custom_x: None,
             tray_device_id: None,
             mini_mode: false,
             mini_position: OverlayPosition::TopRight,
@@ -221,6 +241,13 @@ impl AppConfig {
         };
         self.low_threshold = self.low_threshold.clamp(5, 50);
         self.critical_threshold = self.critical_threshold.clamp(1, self.low_threshold);
+        self.taskbar_custom_x = self.taskbar_custom_x.map(|v| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.5
+            }
+        });
         self
     }
 
@@ -263,5 +290,20 @@ mod tests {
             assert_eq!(cfg.layout, UiLayout::Tiles);
         }
         assert_eq!(serde_json::to_string(&UiLayout::Tiles).unwrap(), r#""tiles""#);
+    }
+
+    #[test]
+    fn taskbar_position_defaults_and_sanitizes() {
+        let cfg: AppConfig = serde_json::from_str("{}").expect("empty config should deserialize");
+        assert_eq!(cfg.taskbar_position, TaskbarPosition::NearTray);
+        assert_eq!(cfg.taskbar_custom_x, None);
+
+        let custom = serde_json::from_str::<AppConfig>(
+            r#"{"taskbar_position":"custom","taskbar_custom_x":1.5}"#,
+        )
+        .expect("custom taskbar position should deserialize")
+        .sanitized();
+        assert_eq!(custom.taskbar_position, TaskbarPosition::Custom);
+        assert_eq!(custom.taskbar_custom_x, Some(1.0));
     }
 }

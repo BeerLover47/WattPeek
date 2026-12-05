@@ -116,6 +116,7 @@ impl SysfsPowerProvider {
             updated_at_epoch: now,
             estimated_hours_left: None,
             hidden: false,
+            sleeping: false,
         })
     }
 

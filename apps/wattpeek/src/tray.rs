@@ -6,7 +6,11 @@ use std::sync::Arc;
 /// Builds the tray tooltip description used on Linux StatusNotifier.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 fn format_tray_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
-    let visible: Vec<_> = devices.iter().filter(|d| !d.hidden).take(4).collect();
+    let visible: Vec<_> = devices
+        .iter()
+        .filter(|d| !d.hidden && !d.sleeping)
+        .take(4)
+        .collect();
     if visible.is_empty() {
         return i18n::tray_no_active_devices(lang).to_string();
     }
@@ -37,7 +41,11 @@ fn shorten_name_chars(name: &str, max_chars: usize) -> String {
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn format_win_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
     const MAX_TIP_UNITS: usize = 63;
-    let visible: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).take(3).collect();
+    let visible: Vec<&DeviceBattery> = devices
+        .iter()
+        .filter(|d| !d.hidden && !d.sleeping)
+        .take(3)
+        .collect();
     if visible.is_empty() {
         return format!("WattPeek · {}", i18n::tray_no_active_devices(lang));
     }
@@ -108,7 +116,10 @@ enum TrayGlyph {
 
 impl TrayGlyph {
     fn from_devices(devices: &[DeviceBattery]) -> Self {
-        let visible: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).collect();
+        let visible: Vec<&DeviceBattery> = devices
+            .iter()
+            .filter(|d| !d.hidden && !d.sleeping)
+            .collect();
         if let Some(audio) = visible
             .iter()
             .find(|d| matches!(d.category, DeviceCategory::Earbuds | DeviceCategory::Headphones))
@@ -142,7 +153,7 @@ fn select_tray_device<'a>(
 ) -> Option<&'a DeviceBattery> {
     let visible: Vec<&DeviceBattery> = devices
         .iter()
-        .filter(|d| !d.hidden && d.percent.is_some())
+        .filter(|d| !d.hidden && !d.sleeping && d.percent.is_some())
         .collect();
     if let Some(pinned_id) = cfg.tray_device_id.as_deref() {
         if let Some(pinned) = visible.iter().copied().find(|d| d.id == pinned_id) {
@@ -502,7 +513,7 @@ mod platform {
             let pcts: Vec<String> = snap
                 .devices
                 .iter()
-                .filter(|d| !d.hidden)
+                .filter(|d| !d.hidden && !d.sleeping)
                 .filter_map(|d| d.percent.map(|p| format!("{p}%")))
                 .take(2)
                 .collect();
@@ -537,8 +548,11 @@ mod platform {
             let overlay_open = hud_open && snap.config.mini_mode;
 
             let mut items: Vec<MenuItem<Self>> = Vec::new();
-            let visible_devs: Vec<&DeviceBattery> =
-                snap.devices.iter().filter(|d| !d.hidden).collect();
+            let visible_devs: Vec<&DeviceBattery> = snap
+                .devices
+                .iter()
+                .filter(|d| !d.hidden && !d.sleeping)
+                .collect();
 
             if visible_devs.is_empty() {
                 items.push(
@@ -684,7 +698,10 @@ mod platform {
     ) -> (Menu, Vec<String>) {
         let menu = Menu::new();
         let mut sig = Vec::new();
-        let visible_devs: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).collect();
+        let visible_devs: Vec<&DeviceBattery> = devices
+            .iter()
+            .filter(|d| !d.hidden && !d.sleeping)
+            .collect();
 
         if visible_devs.is_empty() {
             let empty_label = i18n::tray_no_devices_found(lang);
@@ -884,6 +901,7 @@ mod tests {
             updated_at_epoch: 0,
             estimated_hours_left: None,
             hidden: false,
+            sleeping: false,
         }
     }
 
@@ -915,6 +933,15 @@ mod tests {
         assert_eq!(
             select_tray_device(&devs, &cfg).map(|d| d.id.as_str()),
             Some("mouse")
+        );
+
+        let mut sleeping_mouse = sample_dev("mouse", 75);
+        sleeping_mouse.sleeping = true;
+        let active_headset = sample_dev("headset", 91);
+        cfg.tray_device_id = Some("mouse".into());
+        assert_eq!(
+            select_tray_device(&[sleeping_mouse, active_headset], &cfg).map(|d| d.id.as_str()),
+            Some("headset")
         );
     }
 

@@ -375,6 +375,7 @@ fn probe_ble_device(info: &DeviceInformation, now: u64) -> (Option<DeviceBattery
         updated_at_epoch: now,
         estimated_hours_left: None,
         hidden: false,
+        sleeping: false,
     };
     let probe = make_probe(
         label,

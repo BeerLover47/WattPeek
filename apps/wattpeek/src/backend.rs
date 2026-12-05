@@ -96,6 +96,7 @@ impl DaemonBackend {
         if let Err(err) = clean.save_to_file(&self.config_path) {
             warn!("Failed to persist config: {err}");
         }
+        self.tray_wake.notify_waiters();
         self.trigger_refresh();
     }
 
@@ -140,7 +141,7 @@ impl DaemonBackend {
             Ok(child) => {
                 info!("Spawned HUD process pid={}", child.id());
                 *self.hud_child.lock().unwrap() = Some(child);
-                self.tray_wake.notify_one();
+                self.tray_wake.notify_waiters();
             }
             Err(err) => {
                 warn!("Failed to launch HUD window: {err}");
@@ -154,7 +155,7 @@ impl DaemonBackend {
         }
         if self.is_hud_open() {
             let _ = self.server_tx.send(ServerMsg::FocusHud);
-            self.tray_wake.notify_one();
+            self.tray_wake.notify_waiters();
             return;
         }
         self.spawn_hud_process();
@@ -166,7 +167,7 @@ impl DaemonBackend {
         }
         if self.is_hud_open() {
             let _ = self.server_tx.send(ServerMsg::EnterMiniMode);
-            self.tray_wake.notify_one();
+            self.tray_wake.notify_waiters();
             return;
         }
         self.spawn_hud_process();
@@ -192,7 +193,7 @@ impl DaemonBackend {
                 });
             }
         }
-        self.tray_wake.notify_one();
+        self.tray_wake.notify_waiters();
     }
 
     pub fn toggle_hud(&self) {
@@ -303,7 +304,7 @@ impl DaemonBackend {
 
         let (devices, alerts): (Vec<DeviceBattery>, Vec<NotificationEvent>) = {
             let mut agg = self.aggregator.lock().unwrap();
-            agg.ingest(raw, &cfg)
+            agg.ingest_at(raw, &cfg, now)
         };
 
         if let Ok(mut guard) = self.devices.write() {
@@ -324,21 +325,26 @@ impl DaemonBackend {
             diagnostics: diag,
         };
         let _ = self.server_tx.send(ServerMsg::Snapshot(Box::new(dto.clone())));
-        self.tray_wake.notify_one();
+        self.tray_wake.notify_waiters();
         dto
     }
 
     fn dispatch_notification(event: &NotificationEvent, lang: UiLanguage) {
         let (summary, body) = i18n::notification_text(event, lang);
+        let urgency = match event {
+            NotificationEvent::LowBattery {
+                is_critical: true, ..
+            } => Urgency::Critical,
+            NotificationEvent::LowBattery {
+                is_critical: false, ..
+            }
+            | NotificationEvent::FullCharge { .. } => Urgency::Normal,
+        };
         let mut n = Notification::new();
         n.appname("WattPeek")
             .summary(&summary)
             .body(&body)
-            .urgency(if event.is_critical {
-                Urgency::Critical
-            } else {
-                Urgency::Normal
-            });
+            .urgency(urgency);
 
         #[cfg(target_os = "linux")]
         n.hint(notify_rust::Hint::SuppressSound(true));
@@ -390,7 +396,7 @@ impl DaemonBackend {
                 let now_open = watch_self.is_hud_open();
                 if now_open != prev_open {
                     prev_open = now_open;
-                    watch_self.tray_wake.notify_one();
+                    watch_self.tray_wake.notify_waiters();
                 }
             }
         });

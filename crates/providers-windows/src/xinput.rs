@@ -182,6 +182,7 @@ fn evaluate_gip_gamepad(
         updated_at_epoch: now,
         estimated_hours_left: None,
         hidden: false,
+        sleeping: false,
     };
 
     let probe = make_gip_probe(
@@ -358,6 +359,7 @@ where
             updated_at_epoch: now,
             estimated_hours_left: None,
             hidden: false,
+            sleeping: false,
         };
         return (
             Some(device),
@@ -419,6 +421,7 @@ where
         updated_at_epoch: now,
         estimated_hours_left: None,
         hidden: false,
+        sleeping: false,
     };
 
     (

@@ -109,6 +109,39 @@ pub fn tray_percent(lang: UiLanguage) -> &'static str {
     tr(lang, "Battery % in tray", "Процент заряда в трее")
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_widget_label(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Show battery on taskbar",
+        "Показывать заряд на панели задач",
+    )
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_pos_left(lang: UiLanguage) -> &'static str {
+    tr(lang, "Left", "Слева")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_pos_near_tray(lang: UiLanguage) -> &'static str {
+    tr(lang, "Near tray", "У трея")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_pos_custom(lang: UiLanguage) -> &'static str {
+    tr(lang, "Custom", "Своя")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_drag_hint(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Tip: you can also drag the taskbar widget left/right directly.",
+        "Совет: виджет можно просто перетащить мышкой вдоль панели задач.",
+    )
+}
+
 pub fn dev_mode(lang: UiLanguage) -> &'static str {
     tr(lang, "Developer mode", "Режим разработчика")
 }
@@ -143,6 +176,45 @@ pub fn exp_diagnostics(lang: UiLanguage) -> &'static str {
 
 pub fn show_hidden_devices(lang: UiLanguage) -> &'static str {
     tr(lang, "Show hidden devices", "Показать скрытые устройства")
+}
+
+pub fn show_sleeping_devices(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Show sleeping devices",
+        "Показывать спящие устройства",
+    )
+}
+
+pub fn notify_full_charge(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Notify when charged to 100%",
+        "Уведомлять при заряде 100%",
+    )
+}
+
+pub fn sleeping_ago(lang: UiLanguage, elapsed_secs: u64) -> String {
+    match lang {
+        UiLanguage::En => {
+            if elapsed_secs < 60 {
+                "Sleeping · just now".into()
+            } else if elapsed_secs < 3600 {
+                format!("Sleeping · {}m ago", elapsed_secs / 60)
+            } else {
+                format!("Sleeping · {}h ago", elapsed_secs / 3600)
+            }
+        }
+        UiLanguage::Ru => {
+            if elapsed_secs < 60 {
+                "Спит · только что".into()
+            } else if elapsed_secs < 3600 {
+                format!("Спит · {} мин назад", elapsed_secs / 60)
+            } else {
+                format!("Спит · {} ч назад", elapsed_secs / 3600)
+            }
+        }
+    }
 }
 
 // Diagnostics
@@ -305,31 +377,53 @@ pub fn tray_accessible_desc(lang: UiLanguage) -> &'static str {
 }
 
 // Desktop notifications
+pub fn notif_full_title(_lang: UiLanguage, name: &str) -> String {
+    format!("{name}: 100%")
+}
+
+pub fn notif_full_body(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Battery is fully charged.",
+        "Батарея полностью заряжена.",
+    )
+}
+
 pub fn notification_text(event: &NotificationEvent, lang: UiLanguage) -> (String, String) {
-    match lang {
-        UiLanguage::En => {
-            let summary = if event.is_critical {
-                format!("Critical battery: {}", event.device_name)
-            } else {
-                format!("Low battery: {}", event.device_name)
-            };
-            let body = format!(
-                "{}% remaining (threshold {}%). Time to plug in.",
-                event.percent, event.threshold
-            );
-            (summary, body)
-        }
-        UiLanguage::Ru => {
-            let summary = if event.is_critical {
-                format!("Критический заряд: {}", event.device_name)
-            } else {
-                format!("Низкий заряд: {}", event.device_name)
-            };
-            let body = format!(
-                "Осталось {}% (порог {}%). Пора подключить зарядку.",
-                event.percent, event.threshold
-            );
-            (summary, body)
-        }
+    match event {
+        NotificationEvent::LowBattery {
+            device_name,
+            percent,
+            threshold,
+            is_critical,
+            ..
+        } => match lang {
+            UiLanguage::En => {
+                let summary = if *is_critical {
+                    format!("Critical battery: {device_name}")
+                } else {
+                    format!("Low battery: {device_name}")
+                };
+                let body = format!(
+                    "{percent}% remaining (threshold {threshold}%). Time to plug in."
+                );
+                (summary, body)
+            }
+            UiLanguage::Ru => {
+                let summary = if *is_critical {
+                    format!("Критический заряд: {device_name}")
+                } else {
+                    format!("Низкий заряд: {device_name}")
+                };
+                let body = format!(
+                    "Осталось {percent}% (порог {threshold}%). Пора подключить зарядку."
+                );
+                (summary, body)
+            }
+        },
+        NotificationEvent::FullCharge { device_name, .. } => (
+            notif_full_title(lang, device_name),
+            notif_full_body(lang).to_string(),
+        ),
     }
 }

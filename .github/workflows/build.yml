@@ -39,7 +39,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target\release\wattpeek.exe "$stage\WattPeek.exe"
           Copy-Item README.md, README.ru.md, LICENSE $stage
-          Compress-Archive -Path $stage -DestinationPath dist\WattPeek-windows-x64.zip -Force
+          Compress-Archive -Path $stage -DestinationPath dist\WattPeek.zip -Force
           Remove-Item -Recurse -Force $stage
 
       - name: Build release binary (Linux)
@@ -99,7 +99,7 @@ jobs:
           EOF
           chmod 0755 "$DEB_ROOT/DEBIAN/postinst"
 
-          dpkg-deb --build --root-owner-group "$DEB_ROOT" "dist/wattpeek_${VERSION}_amd64.deb"
+          dpkg-deb --build --root-owner-group "$DEB_ROOT" "dist/WattPeek.deb"
           rm -rf "$DEB_ROOT"
 
       - name: Upload build artifacts
