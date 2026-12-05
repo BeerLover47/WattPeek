@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **LAMZU Aurora wireless & 8K dongle mice (`VID 0x373E`)** — added 64-byte HID battery driver supporting LAMZU Maya X (wired & 8K Dongle), Maya, Thorn, Atlantis, and other Aurora-firmware models.
+- **Compx 2.4G wireless keyboards (`3554:FA09`, e.g. AULA F75)** — added 20-byte HID battery query (`Report ID 0x13`, command `0x4A`) with automatic fallback alongside Compx mice.
 
 ### Changed
 - **Overlay screen-boundary clamping** — manually dragged Mini-Bar overlay now automatically stays inside the current monitor bounds across any resolution.

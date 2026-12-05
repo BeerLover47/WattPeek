@@ -63,7 +63,7 @@
 | :--- | :--- |
 | **Logitech HID++** | `1.0` / `2.0` receivers and devices (Unifying, Bolt, Lightspeed) |
 | **SteelSeries Arctis / Nova** | Nova 5 / 5X / 5P, Nova 7, Nova Pro, Arctis 1 / 7 / 7+ / 9 / Pro |
-| **Compx / CX52850** | 1K–8K wireless mice (ATK, VXE, Lamzu, MCHOSE, Scyrox, etc.) |
+| **Compx / CX52850** | 1K–8K wireless peripherals (ATK, VXE, Lamzu, MCHOSE, Scyrox mice; AULA F75 keyboards, etc.) |
 | **LAMZU (Aurora `0x373E`)** | Maya X & 8K Dongle, Maya, Thorn, Atlantis, and other Aurora-firmware models |
 | **Razer** | 90-byte wireless HID battery protocol |
 | **Corsair & HyperX** | Wireless headsets (VOID, Virtuoso, HS, Cloud Flight / II / Alpha) |
@@ -71,6 +71,9 @@
 | **Generic USB HID Battery** | `Usage Page 0x85 / 0x84 / 0x06` (Feature & Input reports) |
 | **Windows Native** | Bluetooth PnP (`DEVPKEY_BLUETOOTH_BATTERY`), BLE GATT (`0x180F` / `0x2A19`), `XInput` & `Windows.Gaming.Input` gamepads |
 | **Linux Native** | `UPower`, `sysfs` (`/sys/class/power_supply`), and `BlueZ` |
+
+> [!NOTE]
+> Some wireless models do not report battery telemetry over their 2.4 GHz dongle even to their own official software (for example, *8BitDo Ultimate 2C* in 2.4 GHz mode or *Razer Barracuda X 2021*), so no PC app can read their percentage over 2.4 GHz. Switching to Bluetooth mode often enables battery reporting if supported by the device.
 
 ---
 

@@ -63,7 +63,7 @@
 | :--- | :--- |
 | **Logitech HID++** | Приёмники и устройства `1.0` / `2.0` (Unifying, Bolt, Lightspeed) |
 | **SteelSeries Arctis / Nova** | Nova 5 / 5X / 5P, Nova 7, Nova Pro, Arctis 1 / 7 / 7+ / 9 / Pro |
-| **Compx / CX52850** | Беспроводные мыши 1K–8K (ATK, VXE, Lamzu, MCHOSE, Scyrox и др.) |
+| **Compx / CX52850** | Беспроводная периферия 1K–8K (мыши ATK, VXE, Lamzu, MCHOSE, Scyrox; клавиатуры AULA F75 и др.) |
 | **LAMZU (Aurora `0x373E`)** | Maya X и 8K Dongle, Maya, Thorn, Atlantis и другие модели на прошивке Aurora |
 | **Razer** | 90-байтный беспроводной HID-протокол |
 | **Corsair и HyperX** | Беспроводные гарнитуры (VOID, Virtuoso, HS, Cloud Flight / II / Alpha) |
@@ -71,6 +71,9 @@
 | **Стандартный USB HID Battery** | `Usage Page 0x85 / 0x84 / 0x06` (Feature и Input репорты) |
 | **Windows Native** | Bluetooth PnP (`DEVPKEY_BLUETOOTH_BATTERY`), BLE GATT (`0x180F` / `0x2A19`), геймпады `XInput` и `Windows.Gaming.Input` |
 | **Linux Native** | `UPower`, `sysfs` (`/sys/class/power_supply`) и `BlueZ` |
+
+> [!NOTE]
+> Некоторые беспроводные модели вообще не передают телеметрию заряда через донгл 2.4 ГГц даже в собственном официальном ПО (например, *8BitDo Ultimate 2C* в режиме 2.4 ГГц или *Razer Barracuda X 2021*), поэтому ни одно приложение на ПК не сможет прочитать процент заряда по 2.4 ГГц. Переключение в режим Bluetooth часто позволяет отображать заряд, если устройство это поддерживает.
 
 ---
 
