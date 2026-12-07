@@ -188,11 +188,20 @@ impl HudClient {
 
     pub fn update_config(&self, f: impl FnOnce(&mut AppConfig)) {
         let mut cfg = self.snapshot().config;
+        let prev_demo = cfg.demo_mode;
         f(&mut cfg);
         cfg = cfg.sanitized();
         if let Ok(mut guard) = self.snapshot.write() {
+            if prev_demo != cfg.demo_mode {
+                if cfg.demo_mode {
+                    guard.devices.retain(|d| d.id.starts_with("mock:"));
+                } else {
+                    guard.devices.retain(|d| !d.id.starts_with("mock:"));
+                }
+            }
             guard.config = cfg.clone();
         }
+        self.request_repaint();
         self.send(ClientMsg::UpdateConfig(cfg));
     }
 

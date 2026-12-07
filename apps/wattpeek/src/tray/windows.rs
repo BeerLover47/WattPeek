@@ -1,0 +1,195 @@
+use super::icons::render_tray_visual;
+use super::{format_tray_device_label, format_win_tooltip, TrayVisual};
+use crate::backend::DaemonBackend;
+use crate::i18n;
+use battmon_core::{DeviceBattery, UiLanguage};
+use std::sync::Arc;
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetMessageW, PostMessageW, TranslateMessage, MSG, WM_APP,
+};
+
+const WM_TRAY_REFRESH: u32 = WM_APP + 1;
+
+fn build_windows_menu(
+    devices: &[DeviceBattery],
+    hud_open: bool,
+    mini_mode: bool,
+    demo_active: bool,
+    lang: UiLanguage,
+) -> (Menu, Vec<String>) {
+    let menu = Menu::new();
+    let mut sig = Vec::new();
+    let visible_devs: Vec<&DeviceBattery> = devices
+        .iter()
+        .filter(|d| !d.hidden && !d.sleeping)
+        .collect();
+
+    if visible_devs.is_empty() {
+        let empty_label = i18n::tray_no_devices_found(lang);
+        let empty_item = MenuItem::new(empty_label, false, None);
+        let _ = menu.append(&empty_item);
+        sig.push(empty_label.to_string());
+    } else {
+        for dev in visible_devs {
+            let label = format_tray_device_label(dev, lang);
+            sig.push(label.clone());
+            let item = MenuItem::with_id("show_hud", label, true, None);
+            let _ = menu.append(&item);
+        }
+    }
+
+    let main_hud_open = hud_open && !mini_mode;
+    let overlay_open = hud_open && mini_mode;
+
+    let sep1 = PredefinedMenuItem::separator();
+    let toggle_label = if main_hud_open {
+        i18n::tray_hide_to_tray(lang)
+    } else {
+        i18n::tray_show_window(lang)
+    };
+    let overlay_label = if overlay_open {
+        i18n::tray_hide_overlay(lang)
+    } else {
+        i18n::tray_show_overlay(lang)
+    };
+    let refresh_label = i18n::tray_refresh_now(lang);
+    let demo_label = if demo_active {
+        i18n::disable_demo_mode(lang)
+    } else {
+        i18n::enable_demo_mode(lang)
+    };
+    let exit_label = i18n::tray_exit(lang);
+    sig.push(toggle_label.to_string());
+    sig.push(overlay_label.to_string());
+    sig.push(refresh_label.to_string());
+    sig.push(demo_label.to_string());
+    sig.push(exit_label.to_string());
+
+    let show = MenuItem::with_id("toggle", toggle_label, true, None);
+    let overlay = MenuItem::with_id("toggle_overlay", overlay_label, true, None);
+    let refresh = MenuItem::with_id("refresh", refresh_label, true, None);
+    let demo = MenuItem::with_id("demo", demo_label, true, None);
+    let sep2 = PredefinedMenuItem::separator();
+    let quit = MenuItem::with_id("quit", exit_label, true, None);
+    let _ = menu.append_items(&[&sep1, &show, &overlay, &refresh, &demo, &sep2, &quit]);
+
+    (menu, sig)
+}
+
+fn refresh_windows_tray(
+    tray: &TrayIcon,
+    backend: &DaemonBackend,
+    last_visual: &mut Option<TrayVisual>,
+    last_tooltip: &mut String,
+    last_menu_sig: &mut Vec<String>,
+) {
+    let snap = backend.snapshot();
+    let lang = snap.config.language;
+    let visual = TrayVisual::from_snapshot(&snap.devices, &snap.config);
+    if *last_visual != Some(visual) {
+        let (rgba, w, h) = render_tray_visual(visual);
+        if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
+            let _ = tray.set_icon(Some(icon));
+        }
+        *last_visual = Some(visual);
+    }
+
+    let tooltip = format_win_tooltip(&snap.devices, lang);
+    if *last_tooltip != tooltip {
+        let _ = tray.set_tooltip(Some(&tooltip));
+        *last_tooltip = tooltip;
+    }
+
+    let (menu, menu_sig) = build_windows_menu(
+        &snap.devices,
+        backend.is_hud_open(),
+        snap.config.mini_mode,
+        snap.config.demo_mode,
+        lang,
+    );
+    if *last_menu_sig != menu_sig {
+        tray.set_menu(Some(Box::new(menu)));
+        *last_menu_sig = menu_sig;
+    }
+}
+
+pub fn spawn_tray(backend: Arc<DaemonBackend>) {
+    let rt_handle = tokio::runtime::Handle::current();
+
+    std::thread::spawn(move || {
+        let b_menu = backend.clone();
+        MenuEvent::set_event_handler(Some(move |ev: MenuEvent| match ev.id.0.as_str() {
+            "show_hud" => b_menu.show_hud(),
+            "toggle" => b_menu.toggle_hud(),
+            "toggle_overlay" => b_menu.toggle_overlay(),
+            "refresh" => b_menu.trigger_refresh(),
+            "demo" => b_menu.update_config(|c| c.demo_mode = !c.demo_mode),
+            "quit" => b_menu.quit_all(),
+            _ => {}
+        }));
+
+        let snap = backend.snapshot();
+        let lang = snap.config.language;
+        let initial_visual = TrayVisual::from_snapshot(&snap.devices, &snap.config);
+        let initial_tooltip = format_win_tooltip(&snap.devices, lang);
+        let (initial_menu, mut last_menu_sig) = build_windows_menu(
+            &snap.devices,
+            backend.is_hud_open(),
+            snap.config.mini_mode,
+            snap.config.demo_mode,
+            lang,
+        );
+        let mut last_visual = Some(initial_visual);
+        let mut last_tooltip = initial_tooltip.clone();
+
+        let (rgba, w, h) = render_tray_visual(initial_visual);
+        let mut builder = TrayIconBuilder::new()
+            .with_menu(Box::new(initial_menu))
+            .with_menu_on_left_click(true)
+            .with_tooltip(&initial_tooltip);
+        if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
+            builder = builder.with_icon(icon);
+        }
+        let tray = builder.build();
+
+        if let Ok(ref t) = tray {
+            let hwnd_raw = t.window_handle() as isize;
+            let b_wake = backend.clone();
+            rt_handle.spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = b_wake.wait_tray_wake() => {}
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
+                    }
+                    if hwnd_raw != 0 {
+                        unsafe {
+                            PostMessageW(hwnd_raw as _, WM_TRAY_REFRESH, 0, 0);
+                        }
+                    }
+                }
+            });
+        }
+
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                if msg.message == WM_TRAY_REFRESH {
+                    if let Ok(ref t) = tray {
+                        refresh_windows_tray(
+                            t,
+                            &backend,
+                            &mut last_visual,
+                            &mut last_tooltip,
+                            &mut last_menu_sig,
+                        );
+                    }
+                    continue;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    });
+}

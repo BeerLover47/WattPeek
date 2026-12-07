@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.1.9] - 2026-12-07
+
+### Added
+- **App version in HUD footer** — displays the current build version (`v0.1.9`) cleanly in the bottom-right corner of the footer for easier bug reporting and screenshots.
+
+### Changed
+- **Linux system tray icon** — always renders the crisp symbolic device icon (headphones, earbuds, mouse, keyboard, gamepad) in the GNOME/StatusNotifier tray instead of replacing it with the small numeric badge, keeping percentages cleanly alongside via the tray label.
+- **UI & tray modularization** — split monolithic `ui.rs` and `tray.rs` into clean submodules (`ui/{mod,theme,icons,widgets,hud,settings,overlay}.rs` and `tray/{mod,icons,linux,windows}.rs`).
+
+### Fixed
+- **Demo Mode sticky tiles** — toggling Demo Mode off now immediately clears `mock:*` devices in both the HUD and daemon (with stale-poll protection), and adds a 6-second per-provider timeout so slow or stalled D-Bus / HID probes can never block updates.
+
 ## [v0.1.8-beta] - 2026-12-05
 
 ### Added

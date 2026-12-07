@@ -41,6 +41,7 @@ pub fn back_button(lang: UiLanguage) -> &'static str {
     tr(lang, "← Back", "← Назад")
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn tooltip_mini_bar(lang: UiLanguage) -> &'static str {
     tr(
         lang,
@@ -53,6 +54,7 @@ pub fn mini_empty(lang: UiLanguage) -> &'static str {
     tr(lang, "No devices", "Нет устройств")
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn overlay_section_header(lang: UiLanguage, mono: bool) -> &'static str {
     if mono {
         tr(lang, "MINI-BAR OVERLAY", "МИНИ-ПОЛОСКА (ОВЕРЛЕЙ)")
@@ -61,10 +63,12 @@ pub fn overlay_section_header(lang: UiLanguage, mono: bool) -> &'static str {
     }
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn overlay_move_manually(lang: UiLanguage) -> &'static str {
     tr(lang, "Move manually", "Переместить вручную")
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn overlay_launch(lang: UiLanguage) -> &'static str {
     tr(lang, "Launch overlay", "Включить оверлей")
 }
@@ -77,6 +81,7 @@ pub fn overlay_lock_tooltip(lang: UiLanguage) -> &'static str {
     )
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn overlay_hint(lang: UiLanguage) -> &'static str {
     tr(
         lang,

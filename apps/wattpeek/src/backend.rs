@@ -93,8 +93,23 @@ impl DaemonBackend {
 
     pub fn set_config(&self, cfg: AppConfig) {
         let clean = cfg.sanitized();
+        let demo_changed = self
+            .config
+            .read()
+            .map(|g| g.demo_mode != clean.demo_mode)
+            .unwrap_or(false);
         if let Ok(mut guard) = self.config.write() {
             *guard = clean.clone();
+        }
+        if demo_changed {
+            if let Ok(mut devs) = self.devices.write() {
+                if clean.demo_mode {
+                    devs.retain(|d| d.id.starts_with("mock:"));
+                } else {
+                    devs.retain(|d| !d.id.starts_with("mock:"));
+                }
+            }
+            let _ = self.server_tx.send(ServerMsg::Snapshot(Box::new(self.snapshot())));
         }
         if let Err(err) = clean.save_to_file(&self.config_path) {
             warn!("Failed to persist config: {err}");
@@ -233,8 +248,13 @@ impl DaemonBackend {
         if log_lifecycle {
             info!("First poll: starting provider {name}");
         }
-        let res = match provider.poll_with_diagnostics().await {
-            Ok(outcome) => {
+        let res = match tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            provider.poll_with_diagnostics(),
+        )
+        .await
+        {
+            Ok(Ok(outcome)) => {
                 let status = ProviderStatus {
                     name: name.into(),
                     ok: true,
@@ -243,13 +263,23 @@ impl DaemonBackend {
                 };
                 (outcome.devices, outcome.probes, status)
             }
-            Err(err) => {
+            Ok(Err(err)) => {
                 debug!("Provider {name} skipped: {err}");
                 let status = ProviderStatus {
                     name: name.into(),
                     ok: false,
                     device_count: 0,
                     error: Some(err.to_string()),
+                };
+                (Vec::new(), Vec::new(), status)
+            }
+            Err(_) => {
+                warn!("Provider {name} timed out after 6s");
+                let status = ProviderStatus {
+                    name: name.into(),
+                    ok: false,
+                    device_count: 0,
+                    error: Some("Timed out after 6s".into()),
                 };
                 (Vec::new(), Vec::new(), status)
             }
@@ -327,6 +357,11 @@ impl DaemonBackend {
                 "First poll: finished provider collection (raw_devices={})",
                 raw.len()
             );
+        }
+
+        // Discard stale poll results if demo_mode was toggled while providers were running.
+        if !force_real && self.config_snapshot().demo_mode != cfg.demo_mode {
+            return self.snapshot();
         }
 
         let (devices, alerts): (Vec<DeviceBattery>, Vec<NotificationEvent>) = {
