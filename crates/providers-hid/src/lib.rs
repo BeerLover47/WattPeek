@@ -133,7 +133,6 @@ pub(crate) fn build_hid_device(
         id,
         name: category.label_ru().into(),
         raw_name,
-        alias: None,
         category,
         connection,
         percent: Some(percent.min(100)),
@@ -263,8 +262,7 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
     infos.sort_by_key(|i| {
         let logi_deprioritize = i.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID
             && !logitech_hidpp::supports_hidpp20_long(i.usage_page(), i.usage());
-        let lamzu_deprioritize =
-            i.vendor_id() == lamzu_hid::LAMZU_VID && i.usage_page() != 0xFFA0;
+        let lamzu_deprioritize = i.vendor_id() == lamzu_hid::LAMZU_VID && i.usage_page() != 0xFFA0;
         (logi_deprioritize, lamzu_deprioritize)
     });
 
@@ -310,7 +308,11 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
             );
             if !logi.devices.is_empty() {
                 for d in logi.devices {
-                    probes.push(make_probe(info, ProbeOutcome::Matched, format_matched_detail(&d)));
+                    probes.push(make_probe(
+                        info,
+                        ProbeOutcome::Matched,
+                        format_matched_detail(&d),
+                    ));
                     devices.push(d);
                 }
                 continue;
@@ -459,9 +461,27 @@ mod tests {
         let probes = vec![
             sample_probe(0x1038, 0x2253, 0xFFC0, 0x01, ProbeOutcome::Matched),
             sample_probe(0x1038, 0x2253, 0xFF00, 0x01, ProbeOutcome::Sleeping),
-            sample_probe(0x1038, 0x2253, 0xFF01, 0x01, ProbeOutcome::UnsupportedProtocol),
-            sample_probe(0xDEAD, 0xBEEF, 0xFF00, 0x01, ProbeOutcome::UnsupportedProtocol),
-            sample_probe(0xDEAD, 0xBEEF, 0xFF00, 0x01, ProbeOutcome::UnsupportedProtocol),
+            sample_probe(
+                0x1038,
+                0x2253,
+                0xFF01,
+                0x01,
+                ProbeOutcome::UnsupportedProtocol,
+            ),
+            sample_probe(
+                0xDEAD,
+                0xBEEF,
+                0xFF00,
+                0x01,
+                ProbeOutcome::UnsupportedProtocol,
+            ),
+            sample_probe(
+                0xDEAD,
+                0xBEEF,
+                0xFF00,
+                0x01,
+                ProbeOutcome::UnsupportedProtocol,
+            ),
         ];
 
         let out = compact_probes(probes);

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Name=WattPeek
-Comment=Монитор заряда беспроводных устройств
+Comment=Wireless peripheral battery monitor
+Comment[ru]=Монитор заряда беспроводных устройств
 Exec=wattpeek
 Icon=wattpeek
 Terminal=false

@@ -1,7 +1,5 @@
 use async_trait::async_trait;
-use battmon_core::{
-    BatteryProvider, ChargingState, ConnectionKind, DeviceBattery, ProviderError,
-};
+use battmon_core::{BatteryProvider, ChargingState, ConnectionKind, DeviceBattery, ProviderError};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
@@ -104,7 +102,6 @@ impl BatteryProvider for BluezProvider {
                 id: format!("bluez:{address}"),
                 name: category.label_ru().into(),
                 raw_name,
-                alias: None,
                 category,
                 connection: ConnectionKind::Bluetooth,
                 percent: pct,

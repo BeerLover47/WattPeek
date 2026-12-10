@@ -1,5 +1,5 @@
-use super::icons::render_tray_visual;
-use super::{format_tray_device_label, format_win_tooltip, TrayVisual};
+use super::icons::render_app_logo_rgba;
+use super::{format_tray_device_label, format_win_tooltip};
 use crate::backend::DaemonBackend;
 use crate::i18n;
 use battmon_core::{DeviceBattery, UiLanguage};
@@ -81,20 +81,11 @@ fn build_windows_menu(
 fn refresh_windows_tray(
     tray: &TrayIcon,
     backend: &DaemonBackend,
-    last_visual: &mut Option<TrayVisual>,
     last_tooltip: &mut String,
     last_menu_sig: &mut Vec<String>,
 ) {
     let snap = backend.snapshot();
     let lang = snap.config.language;
-    let visual = TrayVisual::from_snapshot(&snap.devices, &snap.config);
-    if *last_visual != Some(visual) {
-        let (rgba, w, h) = render_tray_visual(visual);
-        if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
-            let _ = tray.set_icon(Some(icon));
-        }
-        *last_visual = Some(visual);
-    }
 
     let tooltip = format_win_tooltip(&snap.devices, lang);
     if *last_tooltip != tooltip {
@@ -132,7 +123,6 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
 
         let snap = backend.snapshot();
         let lang = snap.config.language;
-        let initial_visual = TrayVisual::from_snapshot(&snap.devices, &snap.config);
         let initial_tooltip = format_win_tooltip(&snap.devices, lang);
         let (initial_menu, mut last_menu_sig) = build_windows_menu(
             &snap.devices,
@@ -141,10 +131,9 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
             snap.config.demo_mode,
             lang,
         );
-        let mut last_visual = Some(initial_visual);
         let mut last_tooltip = initial_tooltip.clone();
 
-        let (rgba, w, h) = render_tray_visual(initial_visual);
+        let (rgba, w, h) = render_app_logo_rgba();
         let mut builder = TrayIconBuilder::new()
             .with_menu(Box::new(initial_menu))
             .with_menu_on_left_click(true)
@@ -177,13 +166,7 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 if msg.message == WM_TRAY_REFRESH {
                     if let Ok(ref t) = tray {
-                        refresh_windows_tray(
-                            t,
-                            &backend,
-                            &mut last_visual,
-                            &mut last_tooltip,
-                            &mut last_menu_sig,
-                        );
+                        refresh_windows_tray(t, &backend, &mut last_tooltip, &mut last_menu_sig);
                     }
                     continue;
                 }

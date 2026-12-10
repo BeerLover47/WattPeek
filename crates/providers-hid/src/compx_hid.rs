@@ -214,11 +214,7 @@ fn query_compx_keyboard(dev: &HidDevice) -> (Option<(u8, ChargingState)>, Option
 }
 
 /// Polls a Compx / CX52850 dongle interface and returns `Matched` / `Sleeping` / `NotApplicable`.
-pub fn poll_compx_with_status(
-    dev: &HidDevice,
-    info: &DeviceInfo,
-    now: u64,
-) -> VendorPollStatus {
+pub fn poll_compx_with_status(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPollStatus {
     let vid = info.vendor_id();
     let pid = info.product_id();
     if !is_compx_vendor_interface(vid, info.usage_page()) {

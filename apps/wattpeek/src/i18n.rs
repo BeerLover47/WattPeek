@@ -59,7 +59,11 @@ pub fn overlay_section_header(lang: UiLanguage, mono: bool) -> &'static str {
     if mono {
         tr(lang, "MINI-BAR OVERLAY", "МИНИ-ПОЛОСКА (ОВЕРЛЕЙ)")
     } else {
-        tr(lang, "Mini-bar overlay position", "Позиция мини-полоски (оверлей)")
+        tr(
+            lang,
+            "Mini-bar overlay position",
+            "Позиция мини-полоски (оверлей)",
+        )
     }
 }
 
@@ -96,7 +100,11 @@ pub fn language_label(lang: UiLanguage) -> &'static str {
 }
 
 pub fn silent_notifications(lang: UiLanguage) -> &'static str {
-    tr(lang, "Silent low-battery alerts", "Тихие уведомления о разряде")
+    tr(
+        lang,
+        "Silent low-battery alerts",
+        "Тихие уведомления о разряде",
+    )
 }
 
 pub fn notifications_hint(lang: UiLanguage, threshold: u8) -> String {
@@ -108,10 +116,6 @@ pub fn notifications_hint(lang: UiLanguage, threshold: u8) -> String {
             format!("Приходят без звука в центр уведомлений при заряде ниже {threshold}%.")
         }
     }
-}
-
-pub fn tray_percent(lang: UiLanguage) -> &'static str {
-    tr(lang, "Battery % in tray", "Процент заряда в трее")
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -172,11 +176,19 @@ pub fn exp_model_names(lang: UiLanguage) -> &'static str {
 }
 
 pub fn exp_fast_polling(lang: UiLanguage) -> &'static str {
-    tr(lang, "Fast 5s polling (exp.)", "Быстрый опрос 5 сек (эксп.)")
+    tr(
+        lang,
+        "Fast 5s polling (exp.)",
+        "Быстрый опрос 5 сек (эксп.)",
+    )
 }
 
 pub fn exp_diagnostics(lang: UiLanguage) -> &'static str {
-    tr(lang, "Device diagnostics (exp.)", "Диагностика устройств (эксп.)")
+    tr(
+        lang,
+        "Device diagnostics (exp.)",
+        "Диагностика устройств (эксп.)",
+    )
 }
 
 pub fn show_hidden_devices(lang: UiLanguage) -> &'static str {
@@ -285,22 +297,6 @@ pub fn connection_label(kind: ConnectionKind, lang: UiLanguage) -> &'static str 
     }
 }
 
-pub fn click_to_rename(lang: UiLanguage) -> &'static str {
-    tr(lang, "Click to rename", "Нажмите, чтобы задать своё имя")
-}
-
-pub fn ctx_auto_tray(lang: UiLanguage) -> &'static str {
-    tr(lang, "Auto-select in tray", "Автовыбор устройства в трее")
-}
-
-pub fn ctx_show_in_tray(lang: UiLanguage) -> &'static str {
-    tr(lang, "Show in tray", "Показывать в трее")
-}
-
-pub fn ctx_rename(lang: UiLanguage) -> &'static str {
-    tr(lang, "Rename", "Переименовать")
-}
-
 pub fn ctx_hide_device(lang: UiLanguage) -> &'static str {
     tr(lang, "Hide device", "Скрыть устройство")
 }
@@ -352,10 +348,12 @@ pub fn tray_hide_to_tray(lang: UiLanguage) -> &'static str {
     tr(lang, "Hide to tray", "Скрыть в трей")
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn tray_show_overlay(lang: UiLanguage) -> &'static str {
     tr(lang, "Show overlay", "Показать оверлей")
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn tray_hide_overlay(lang: UiLanguage) -> &'static str {
     tr(lang, "Hide overlay", "Скрыть оверлей")
 }
@@ -409,9 +407,8 @@ pub fn notification_text(event: &NotificationEvent, lang: UiLanguage) -> (String
                 } else {
                     format!("Low battery: {device_name}")
                 };
-                let body = format!(
-                    "{percent}% remaining (threshold {threshold}%). Time to plug in."
-                );
+                let body =
+                    format!("{percent}% remaining (threshold {threshold}%). Time to plug in.");
                 (summary, body)
             }
             UiLanguage::Ru => {
@@ -420,9 +417,8 @@ pub fn notification_text(event: &NotificationEvent, lang: UiLanguage) -> (String
                 } else {
                     format!("Низкий заряд: {device_name}")
                 };
-                let body = format!(
-                    "Осталось {percent}% (порог {threshold}%). Пора подключить зарядку."
-                );
+                let body =
+                    format!("Осталось {percent}% (порог {threshold}%). Пора подключить зарядку.");
                 (summary, body)
             }
         },
@@ -431,4 +427,63 @@ pub fn notification_text(event: &NotificationEvent, lang: UiLanguage) -> (String
             notif_full_body(lang).to_string(),
         ),
     }
+}
+
+// Hotkey, updates & discharge history (v0.2.0)
+pub fn settings_hotkey_updates_title(lang: UiLanguage) -> &'static str {
+    tr(lang, "Hotkey & Updates", "Горячая клавиша и обновления")
+}
+
+pub fn global_hotkey_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "Global hotkey", "Глобальная горячая клавиша")
+}
+
+pub fn shortcut_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "Shortcut", "Комбинация")
+}
+
+pub fn invalid_shortcut(lang: UiLanguage) -> &'static str {
+    tr(lang, "Invalid shortcut", "Неверная комбинация")
+}
+
+pub fn hotkey_linux_hint(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "On Linux, bind a system shortcut to: wattpeek --toggle",
+        "На Linux назначьте системный хоткей на команду: wattpeek --toggle",
+    )
+}
+
+pub fn check_updates_daily(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Check for updates (daily)",
+        "Проверять обновления (раз в день)",
+    )
+}
+
+pub fn update_available(lang: UiLanguage, version: &str) -> String {
+    match lang {
+        UiLanguage::En => format!("Update available: {version}"),
+        UiLanguage::Ru => format!("Доступно обновление: {version}"),
+    }
+}
+
+pub fn collecting_data(lang: UiLanguage) -> &'static str {
+    tr(lang, "Collecting data…", "Сбор данных…")
+}
+
+pub fn approx_hours_left(lang: UiLanguage, hours: f32) -> String {
+    match lang {
+        UiLanguage::En => format!("≈ {hours:.1} h left"),
+        UiLanguage::Ru => format!("≈ {hours:.1} ч осталось"),
+    }
+}
+
+pub fn discharge_history(lang: UiLanguage) -> &'static str {
+    tr(lang, "Discharge history", "История разряда")
+}
+
+pub fn esc_hide_to_tray(lang: UiLanguage) -> &'static str {
+    tr(lang, "Esc — hide to tray", "Esc — скрыть в трей")
 }

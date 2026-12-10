@@ -9,7 +9,11 @@ const PID_DUALSENSE: u16 = 0x0CE6;
 const PID_DUALSENSE_EDGE: u16 = 0x0DF2;
 
 pub fn is_sony_controller(vid: u16, pid: u16) -> bool {
-    vid == SONY_VENDOR_ID && matches!(pid, PID_DS4_V1 | PID_DS4_V2 | PID_DUALSENSE | PID_DUALSENSE_EDGE)
+    vid == SONY_VENDOR_ID
+        && matches!(
+            pid,
+            PID_DS4_V1 | PID_DS4_V2 | PID_DUALSENSE | PID_DUALSENSE_EDGE
+        )
 }
 
 /// Returns true if the HID collection is a gamepad/joystick (`usage_page == 0x01 && usage in {0x04, 0x05}`)

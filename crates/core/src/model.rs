@@ -80,7 +80,6 @@ pub struct DeviceBattery {
     pub name: String,
     /// Raw hardware/OS product string kept internally for classification, deduplication, and future display.
     pub raw_name: Option<String>,
-    pub alias: Option<String>,
     pub category: DeviceCategory,
     pub connection: ConnectionKind,
     pub percent: Option<u8>,
@@ -96,12 +95,9 @@ pub struct DeviceBattery {
 }
 
 impl DeviceBattery {
-    /// Returns user-defined alias if set, otherwise `name`.
+    /// Returns the device's display name.
     pub fn display_name(&self) -> &str {
-        self.alias
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&self.name)
+        &self.name
     }
 
     /// Infers a category heuristically from a device name when OS/HID metadata is generic.

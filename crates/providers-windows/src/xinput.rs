@@ -14,11 +14,11 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::UI::Input::XboxController::{
-    XInputGetBatteryInformation, BATTERY_DEVTYPE, BATTERY_DEVTYPE_GAMEPAD,
-    BATTERY_DEVTYPE_HEADSET, BATTERY_LEVEL, BATTERY_LEVEL_EMPTY, BATTERY_LEVEL_FULL,
-    BATTERY_LEVEL_LOW, BATTERY_LEVEL_MEDIUM, BATTERY_TYPE, BATTERY_TYPE_ALKALINE,
-    BATTERY_TYPE_DISCONNECTED, BATTERY_TYPE_NIMH, BATTERY_TYPE_UNKNOWN, BATTERY_TYPE_WIRED,
-    XINPUT_BATTERY_INFORMATION, XUSER_MAX_COUNT,
+    XInputGetBatteryInformation, BATTERY_DEVTYPE, BATTERY_DEVTYPE_GAMEPAD, BATTERY_DEVTYPE_HEADSET,
+    BATTERY_LEVEL, BATTERY_LEVEL_EMPTY, BATTERY_LEVEL_FULL, BATTERY_LEVEL_LOW,
+    BATTERY_LEVEL_MEDIUM, BATTERY_TYPE, BATTERY_TYPE_ALKALINE, BATTERY_TYPE_DISCONNECTED,
+    BATTERY_TYPE_NIMH, BATTERY_TYPE_UNKNOWN, BATTERY_TYPE_WIRED, XINPUT_BATTERY_INFORMATION,
+    XUSER_MAX_COUNT,
 };
 
 /// Reads gamepad battery telemetry via `Windows.Gaming.Input` (exact mWh report) with
@@ -173,7 +173,6 @@ fn evaluate_gip_gamepad(
         connection,
         name: DeviceCategory::Gamepad.label(UiLanguage::En).into(),
         raw_name: Some(raw_name),
-        alias: None,
         percent: Some(percent),
         sub_batteries: Vec::new(),
         charging,
@@ -350,7 +349,6 @@ where
             connection: ConnectionKind::WiredUsb,
             name: DeviceCategory::Gamepad.label(UiLanguage::En).into(),
             raw_name: Some(format!("XInput Controller #{}", slot + 1)),
-            alias: None,
             percent: None,
             sub_batteries: Vec::new(),
             charging: ChargingState::Unknown,
@@ -412,7 +410,6 @@ where
         connection: ConnectionKind::UsbDongle,
         name: DeviceCategory::Gamepad.label(UiLanguage::En).into(),
         raw_name: Some(format!("Xbox Wireless Controller #{}", slot + 1)),
-        alias: None,
         percent: Some(percent),
         sub_batteries,
         charging: ChargingState::Unknown,
@@ -561,7 +558,10 @@ mod tests {
     fn computes_gip_battery_percentage_with_bounds() {
         assert_eq!(compute_gip_battery_percent(Some(750), Some(1000)), Some(75));
         assert_eq!(compute_gip_battery_percent(Some(0), Some(1000)), Some(0));
-        assert_eq!(compute_gip_battery_percent(Some(1200), Some(1000)), Some(100));
+        assert_eq!(
+            compute_gip_battery_percent(Some(1200), Some(1000)),
+            Some(100)
+        );
         assert_eq!(compute_gip_battery_percent(Some(-50), Some(1000)), Some(0));
         assert_eq!(compute_gip_battery_percent(Some(500), Some(0)), None);
         assert_eq!(compute_gip_battery_percent(Some(500), Some(-100)), None);

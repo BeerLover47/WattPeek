@@ -11,9 +11,9 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiGetDevicePropertyW, DIGCF_ALLCLASSES, DIGCF_PRESENT, HDEVINFO, SP_DEVINFO_DATA,
 };
 use windows::Win32::Devices::Properties::{
-    DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_ContainerId,
-    DEVPKEY_Device_FriendlyName, DEVPKEY_Device_InstanceId, DEVPKEY_NAME, DEVPROPTYPE,
-    DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_BYTE, DEVPROP_TYPE_GUID, DEVPROP_TYPE_UINT32, DEVPROPKEY,
+    DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_ContainerId, DEVPKEY_Device_FriendlyName,
+    DEVPKEY_Device_InstanceId, DEVPKEY_NAME, DEVPROPKEY, DEVPROPTYPE, DEVPROP_TYPE_BOOLEAN,
+    DEVPROP_TYPE_BYTE, DEVPROP_TYPE_GUID, DEVPROP_TYPE_UINT32,
 };
 
 /// Official Windows PnP key `{104EA319-6EE2-4701-BD47-8DDBF425BBE5}, 2` (`DEVPKEY_Bluetooth_Battery`).
@@ -233,10 +233,7 @@ fn pick_name_from_candidate(names: &ContainerNodeNames, allow_generic: bool) -> 
     .map(str::to_string)
 }
 
-fn find_name_in_container(
-    siblings: &[ContainerNodeNames],
-    allow_generic: bool,
-) -> Option<String> {
+fn find_name_in_container(siblings: &[ContainerNodeNames], allow_generic: bool) -> Option<String> {
     siblings
         .iter()
         .filter(|c| is_bt_root_instance(c.instance_id.as_deref()))
@@ -310,9 +307,8 @@ fn build_pnp_outcome(
             ConnectionKind::Bluetooth
         };
 
-        let category = DeviceBattery::infer_category_from_name(
-            raw_name.as_deref().unwrap_or(&instance_id),
-        );
+        let category =
+            DeviceBattery::infer_category_from_name(raw_name.as_deref().unwrap_or(&instance_id));
 
         outcome.devices.push(DeviceBattery {
             id: format!("winpnp:{instance_id}"),
@@ -320,7 +316,6 @@ fn build_pnp_outcome(
             connection,
             name: category.label_ru().into(),
             raw_name,
-            alias: None,
             percent: Some(node.percent),
             sub_batteries: Vec::new(),
             charging: ChargingState::Unknown,
@@ -390,7 +385,8 @@ fn scan_pnp_sync() -> Result<PollOutcome, ProviderError> {
             let container_id = read_devprop_guid(dev_info, &dev_data, &DEVPKEY_Device_ContainerId);
             let instance_id = read_devprop_string(dev_info, &dev_data, &DEVPKEY_Device_InstanceId);
             let is_connected = read_devprop_bool(dev_info, &dev_data, &DEVPKEY_DEVICE_IS_CONNECTED);
-            let is_bt_root = is_connected == Some(true) && is_bt_root_instance(instance_id.as_deref());
+            let is_bt_root =
+                is_connected == Some(true) && is_bt_root_instance(instance_id.as_deref());
 
             if percent.is_some() || container_id.is_some() || is_bt_root {
                 let names = ContainerNodeNames {
@@ -467,10 +463,14 @@ mod tests {
 
     #[test]
     fn generic_pnp_names_are_detected() {
-        assert!(is_generic_pnp_name("Bluetooth Device (RFCOMM Protocol TDI)"));
+        assert!(is_generic_pnp_name(
+            "Bluetooth Device (RFCOMM Protocol TDI)"
+        ));
         assert!(is_generic_pnp_name("Hands-Free AG Audio"));
         assert!(is_generic_pnp_name("WH-1000XM5 Hands-Free"));
-        assert!(is_generic_pnp_name("Microsoft Bluetooth Avrcp Transport Driver"));
+        assert!(is_generic_pnp_name(
+            "Microsoft Bluetooth Avrcp Transport Driver"
+        ));
         assert!(is_generic_pnp_name("Avrcp Transport"));
         assert!(is_generic_pnp_name("HID-compliant mouse"));
         assert!(!is_generic_pnp_name("WH-1000XM5"));

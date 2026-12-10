@@ -11,22 +11,23 @@ pub(super) enum HeaderIcon {
     Close,
 }
 
-pub(super) fn draw_header_icon(
-    painter: &egui::Painter,
-    rect: Rect,
-    icon: HeaderIcon,
-    fg: Color32,
-) {
+pub(super) fn draw_header_icon(painter: &egui::Painter, rect: Rect, icon: HeaderIcon, fg: Color32) {
     let c = rect.center();
     let s = Stroke::new(1.6_f32, fg);
     match icon {
         HeaderIcon::Close => {
             painter.line_segment(
-                [Pos2::new(c.x - 4.2, c.y - 4.2), Pos2::new(c.x + 4.2, c.y + 4.2)],
+                [
+                    Pos2::new(c.x - 4.2, c.y - 4.2),
+                    Pos2::new(c.x + 4.2, c.y + 4.2),
+                ],
                 s,
             );
             painter.line_segment(
-                [Pos2::new(c.x + 4.2, c.y - 4.2), Pos2::new(c.x - 4.2, c.y + 4.2)],
+                [
+                    Pos2::new(c.x + 4.2, c.y - 4.2),
+                    Pos2::new(c.x - 4.2, c.y + 4.2),
+                ],
                 s,
             );
         }
@@ -57,11 +58,17 @@ pub(super) fn draw_header_icon(
         }
         HeaderIcon::Check => {
             painter.line_segment(
-                [Pos2::new(c.x - 4.2, c.y + 0.2), Pos2::new(c.x - 1.2, c.y + 3.4)],
+                [
+                    Pos2::new(c.x - 4.2, c.y + 0.2),
+                    Pos2::new(c.x - 1.2, c.y + 3.4),
+                ],
                 s,
             );
             painter.line_segment(
-                [Pos2::new(c.x - 1.2, c.y + 3.4), Pos2::new(c.x + 4.4, c.y - 3.2)],
+                [
+                    Pos2::new(c.x - 1.2, c.y + 3.4),
+                    Pos2::new(c.x + 4.4, c.y - 3.2),
+                ],
                 s,
             );
         }
@@ -105,8 +112,7 @@ pub(super) fn draw_category_icon_scaled(
             let key_size = Vec2::new((2.8 * k).max(1.4), (2.0 * k).max(1.1));
             for row_y in [c.y - 3.6 * k, c.y - 0.2 * k] {
                 for dx in [-6.6_f32, -2.2, 2.2, 6.6] {
-                    let key_rect =
-                        Rect::from_center_size(Pos2::new(c.x + dx * k, row_y), key_size);
+                    let key_rect = Rect::from_center_size(Pos2::new(c.x + dx * k, row_y), key_size);
                     painter.rect_filled(key_rect, CornerRadius::same(1), bg_cutout);
                 }
             }
@@ -153,7 +159,10 @@ pub(super) fn draw_category_icon_scaled(
             painter.circle_filled(Pos2::new(c.x - 7.6 * k, c.y - 3.4 * k), 1.6_f32 * k, color);
             painter.circle_filled(l_head, (0.9_f32 * k).max(0.6_f32), bg_cutout);
             let l_tip = Pos2::new(c.x - 3.2 * k, c.y + 7.2 * k);
-            painter.line_segment([Pos2::new(c.x - 4.2 * k, c.y - 0.8 * k), l_tip], stem_stroke);
+            painter.line_segment(
+                [Pos2::new(c.x - 4.2 * k, c.y - 0.8 * k), l_tip],
+                stem_stroke,
+            );
             painter.circle_filled(l_tip, stem_w * 0.5, color);
 
             // Right TWS earbud: filled head + eartip nub + angled stem
@@ -162,7 +171,10 @@ pub(super) fn draw_category_icon_scaled(
             painter.circle_filled(Pos2::new(c.x + 7.6 * k, c.y - 3.4 * k), 1.6_f32 * k, color);
             painter.circle_filled(r_head, (0.9_f32 * k).max(0.6_f32), bg_cutout);
             let r_tip = Pos2::new(c.x + 3.2 * k, c.y + 7.2 * k);
-            painter.line_segment([Pos2::new(c.x + 4.2 * k, c.y - 0.8 * k), r_tip], stem_stroke);
+            painter.line_segment(
+                [Pos2::new(c.x + 4.2 * k, c.y - 0.8 * k), r_tip],
+                stem_stroke,
+            );
             painter.circle_filled(r_tip, stem_w * 0.5, color);
         }
         DeviceCategory::Gamepad => {
@@ -193,10 +205,8 @@ pub(super) fn draw_category_icon_scaled(
             }
         }
         DeviceCategory::Stylus | DeviceCategory::Other => {
-            let nub = Rect::from_center_size(
-                Pos2::new(c.x, c.y - 9.2 * k),
-                Vec2::new(5.0 * k, 2.2 * k),
-            );
+            let nub =
+                Rect::from_center_size(Pos2::new(c.x, c.y - 9.2 * k), Vec2::new(5.0 * k, 2.2 * k));
             painter.rect_filled(nub, CornerRadius::same(1), color);
             let body = Rect::from_center_size(
                 Pos2::new(c.x, c.y + 0.8 * k),

@@ -39,6 +39,15 @@ impl DeviceAggregator {
         }
     }
 
+    /// Returns a cloned snapshot of recorded battery history for devices with at least one point.
+    pub fn history_snapshot(&self) -> HashMap<String, Vec<(u64, u8)>> {
+        self.history
+            .iter()
+            .filter(|(_, q)| !q.is_empty())
+            .map(|(id, q)| (id.clone(), q.iter().copied().collect()))
+            .collect()
+    }
+
     /// Assigns source priority so direct HID/sysfs hardware telemetry wins over generic OS reports.
     fn source_priority(source: &str) -> u8 {
         if source.starts_with("hid") {
@@ -148,7 +157,6 @@ impl DeviceAggregator {
                 dev.category.label(config.language).to_string()
             };
 
-            dev.alias = config.aliases.get(&dev.id).cloned();
             dev.hidden = config.hidden_devices.contains(&dev.id);
 
             active_ids.insert(dev.id.clone());
@@ -169,8 +177,9 @@ impl DeviceAggregator {
         }
 
         // Prune sleeping cache entries older than 24 hours.
-        self.last_seen
-            .retain(|_, cached| now_epoch.saturating_sub(cached.updated_at_epoch) <= SLEEP_CACHE_TTL_SECS);
+        self.last_seen.retain(|_, cached| {
+            now_epoch.saturating_sub(cached.updated_at_epoch) <= SLEEP_CACHE_TTL_SECS
+        });
 
         if config.show_sleeping && !config.demo_mode {
             for (id, cached) in &self.last_seen {
@@ -192,7 +201,6 @@ impl DeviceAggregator {
                 } else {
                     sleeping_dev.category.label(config.language).to_string()
                 };
-                sleeping_dev.alias = config.aliases.get(&sleeping_dev.id).cloned();
                 sleeping_dev.hidden = config.hidden_devices.contains(&sleeping_dev.id);
                 devices.push(sleeping_dev);
             }
@@ -274,7 +282,11 @@ impl DeviceAggregator {
             || (dev.charging == ChargingState::Charging && percent >= 100);
 
         if is_full {
-            if percent > config.critical_threshold.saturating_add(HYSTERESIS_CRIT_RESET) {
+            if percent
+                > config
+                    .critical_threshold
+                    .saturating_add(HYSTERESIS_CRIT_RESET)
+            {
                 state.critical_sent = false;
             }
             if percent > config.low_threshold.saturating_add(HYSTERESIS_LOW_RESET) {
@@ -302,7 +314,11 @@ impl DeviceAggregator {
         }
 
         if dev.charging == ChargingState::Charging {
-            if percent > config.critical_threshold.saturating_add(HYSTERESIS_CRIT_RESET) {
+            if percent
+                > config
+                    .critical_threshold
+                    .saturating_add(HYSTERESIS_CRIT_RESET)
+            {
                 state.critical_sent = false;
             }
             if percent > config.low_threshold.saturating_add(HYSTERESIS_LOW_RESET) {
@@ -314,7 +330,11 @@ impl DeviceAggregator {
         if percent > config.low_threshold.saturating_add(HYSTERESIS_LOW_RESET) {
             state.low_sent = false;
         }
-        if percent > config.critical_threshold.saturating_add(HYSTERESIS_CRIT_RESET) {
+        if percent
+            > config
+                .critical_threshold
+                .saturating_add(HYSTERESIS_CRIT_RESET)
+        {
             state.critical_sent = false;
         }
 
@@ -366,7 +386,6 @@ mod tests {
             id: id.into(),
             name: cat.label_ru().into(),
             raw_name: raw_name.map(str::to_string),
-            alias: None,
             category: cat,
             connection: ConnectionKind::UsbDongle,
             percent: Some(pct),
@@ -434,8 +453,22 @@ mod tests {
         let mut agg = DeviceAggregator::new();
         let cfg = AppConfig::default();
 
-        let m1 = make_dev("hid:1", Some("Mouse A"), DeviceCategory::Mouse, 80, "hid", 100);
-        let m2 = make_dev("hid:2", Some("Mouse B"), DeviceCategory::Mouse, 50, "hid", 100);
+        let m1 = make_dev(
+            "hid:1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            80,
+            "hid",
+            100,
+        );
+        let m2 = make_dev(
+            "hid:2",
+            Some("Mouse B"),
+            DeviceCategory::Mouse,
+            50,
+            "hid",
+            100,
+        );
 
         let (devices, _) = agg.ingest(vec![m1, m2], &cfg);
         assert_eq!(devices.len(), 2);
@@ -520,6 +553,8 @@ mod tests {
             &cfg,
         );
         assert_eq!(devs[0].estimated_hours_left, Some(7.0));
+        let hist = agg.history_snapshot();
+        assert_eq!(hist.get("m1"), Some(&vec![(1000, 80), (4600, 70)]));
     }
 
     #[test]
@@ -527,7 +562,14 @@ mod tests {
         let mut agg = DeviceAggregator::new();
         let cfg = AppConfig::default();
 
-        let mut dev = make_dev("bz:1", Some("BT Audio"), DeviceCategory::Headphones, 80, "bluez", 100);
+        let mut dev = make_dev(
+            "bz:1",
+            Some("BT Audio"),
+            DeviceCategory::Headphones,
+            80,
+            "bluez",
+            100,
+        );
         dev.sub_batteries.push(SubBattery {
             label: "L".into(),
             percent: 80,
@@ -545,14 +587,28 @@ mod tests {
             ..Default::default()
         };
 
-        let mut mouse = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 65, "hid", 1_000);
+        let mut mouse = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            65,
+            "hid",
+            1_000,
+        );
         mouse.charging = ChargingState::Charging;
         let (devs1, _) = agg.ingest_at(vec![mouse], &cfg, 1_000);
         assert_eq!(devs1.len(), 1);
         assert!(!devs1[0].sleeping);
 
         // Next poll: mouse disappears (went to sleep), keyboard is active.
-        let kbd = make_dev("hid:k1", Some("Keyboard A"), DeviceCategory::Keyboard, 90, "hid", 1_300);
+        let kbd = make_dev(
+            "hid:k1",
+            Some("Keyboard A"),
+            DeviceCategory::Keyboard,
+            90,
+            "hid",
+            1_300,
+        );
         let (devs2, alerts2) = agg.ingest_at(vec![kbd], &cfg, 1_300);
         assert!(alerts2.is_empty());
         assert_eq!(devs2.len(), 2);
@@ -572,7 +628,14 @@ mod tests {
 
         // Re-enable show_sleeping and wake the mouse up -> mouse sleeping cleared, keyboard now sleeping.
         cfg.show_sleeping = true;
-        let woke = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 64, "hid", 1_500);
+        let woke = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            64,
+            "hid",
+            1_500,
+        );
         let (devs4, _) = agg.ingest_at(vec![woke], &cfg, 1_500);
         assert_eq!(devs4.len(), 2);
         assert_eq!(devs4[0].id, "hid:m1");
@@ -592,13 +655,27 @@ mod tests {
         let cfg = AppConfig::default();
 
         // Charging at 90% -> arms full-charge detector, no alert yet.
-        let mut d1 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 90, "hid", 100);
+        let mut d1 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            90,
+            "hid",
+            100,
+        );
         d1.charging = ChargingState::Charging;
         let (_, alerts1) = agg.ingest_at(vec![d1], &cfg, 100);
         assert!(alerts1.is_empty());
 
         // Reaches 100% while charging -> fires FullCharge once.
-        let mut d2 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 200);
+        let mut d2 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            100,
+            "hid",
+            200,
+        );
         d2.charging = ChargingState::Charging;
         let (_, alerts2) = agg.ingest_at(vec![d2], &cfg, 200);
         assert_eq!(
@@ -610,31 +687,200 @@ mod tests {
         );
 
         // Stays Full at 100% -> no duplicate alert.
-        let mut d3 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 300);
+        let mut d3 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            100,
+            "hid",
+            300,
+        );
         d3.charging = ChargingState::Full;
         let (_, alerts3) = agg.ingest_at(vec![d3], &cfg, 300);
         assert!(alerts3.is_empty());
 
         // Brief dip to 97% discharging and back to 100% Full -> still suppressed (>= 95%).
-        let d4 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 97, "hid", 400);
+        let d4 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            97,
+            "hid",
+            400,
+        );
         let (_, alerts4) = agg.ingest_at(vec![d4], &cfg, 400);
         assert!(alerts4.is_empty());
 
-        let mut d5 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 500);
+        let mut d5 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            100,
+            "hid",
+            500,
+        );
         d5.charging = ChargingState::Full;
         let (_, alerts5) = agg.ingest_at(vec![d5], &cfg, 500);
         assert!(alerts5.is_empty());
 
         // Discharges below 95% (to 94%) -> resets hysteresis.
-        let d6 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 94, "hid", 600);
+        let d6 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            94,
+            "hid",
+            600,
+        );
         let (_, alerts6) = agg.ingest_at(vec![d6], &cfg, 600);
         assert!(alerts6.is_empty());
 
         // Charges back to Full -> fires FullCharge again.
-        let mut d7 = make_dev("hid:m1", Some("Mouse A"), DeviceCategory::Mouse, 100, "hid", 700);
+        let mut d7 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            100,
+            "hid",
+            700,
+        );
         d7.charging = ChargingState::Full;
         let (_, alerts7) = agg.ingest_at(vec![d7], &cfg, 700);
         assert_eq!(alerts7.len(), 1);
         assert!(matches!(alerts7[0], NotificationEvent::FullCharge { .. }));
+    }
+
+    #[test]
+    fn history_snapshot_tracks_discharging_and_excludes_empty_or_charging() {
+        let mut agg = DeviceAggregator::new();
+        let cfg = AppConfig::default();
+
+        // Empty initially.
+        assert!(agg.history_snapshot().is_empty());
+
+        // Device with no percent produces no history entry.
+        let mut unknown_pct = make_dev(
+            "hid:u1",
+            Some("Unknown"),
+            DeviceCategory::Mouse,
+            0,
+            "hid",
+            100,
+        );
+        unknown_pct.percent = None;
+        agg.ingest_at(vec![unknown_pct], &cfg, 100);
+        assert!(agg.history_snapshot().is_empty());
+
+        // Charging device produces no history entry.
+        let mut charging_only = make_dev(
+            "hid:c1",
+            Some("Charger"),
+            DeviceCategory::Keyboard,
+            50,
+            "hid",
+            100,
+        );
+        charging_only.charging = ChargingState::Charging;
+        agg.ingest_at(vec![charging_only], &cfg, 100);
+        assert!(agg.history_snapshot().is_empty());
+
+        // Discharging devices record exact (epoch, percent) points.
+        let m1 = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            85,
+            "hid",
+            1000,
+        );
+        let k1 = make_dev(
+            "hid:k1",
+            Some("Kbd A"),
+            DeviceCategory::Keyboard,
+            60,
+            "hid",
+            1000,
+        );
+        agg.ingest_at(vec![m1, k1], &cfg, 1000);
+
+        // Same percent within <60s is skipped; percent change or >=60s is recorded.
+        let m1_dup = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            85,
+            "hid",
+            1030,
+        );
+        let k1_drop = make_dev(
+            "hid:k1",
+            Some("Kbd A"),
+            DeviceCategory::Keyboard,
+            59,
+            "hid",
+            1030,
+        );
+        agg.ingest_at(vec![m1_dup, k1_drop], &cfg, 1030);
+
+        let m1_next = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            84,
+            "hid",
+            1120,
+        );
+        let k1_steady = make_dev(
+            "hid:k1",
+            Some("Kbd A"),
+            DeviceCategory::Keyboard,
+            59,
+            "hid",
+            1120,
+        );
+        agg.ingest_at(vec![m1_next, k1_steady], &cfg, 1120);
+
+        let snap = agg.history_snapshot();
+        assert_eq!(snap.len(), 2);
+        assert_eq!(snap.get("hid:m1"), Some(&vec![(1000, 85), (1120, 84)]));
+        assert_eq!(
+            snap.get("hid:k1"),
+            Some(&vec![(1000, 60), (1030, 59), (1120, 59)])
+        );
+
+        // Switching m1 to Charging clears its history and excludes it from history_snapshot(),
+        // while leaving k1 intact.
+        let mut m1_charging = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            86,
+            "hid",
+            1200,
+        );
+        m1_charging.charging = ChargingState::Charging;
+        agg.ingest_at(vec![m1_charging], &cfg, 1200);
+
+        let snap_after_charge = agg.history_snapshot();
+        assert!(!snap_after_charge.contains_key("hid:m1"));
+        assert_eq!(
+            snap_after_charge.get("hid:k1"),
+            Some(&vec![(1000, 60), (1030, 59), (1120, 59)])
+        );
+
+        // Resuming discharge on m1 starts a fresh history series.
+        let m1_resumed = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            95,
+            "hid",
+            1300,
+        );
+        agg.ingest_at(vec![m1_resumed], &cfg, 1300);
+        assert_eq!(
+            agg.history_snapshot().get("hid:m1"),
+            Some(&vec![(1300, 95)])
+        );
     }
 }

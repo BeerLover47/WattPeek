@@ -7,11 +7,19 @@ mod platform {
     const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
     fn desktop_path() -> Option<PathBuf> {
-        Some(dirs::config_dir()?.join("autostart").join("wattpeek.desktop"))
+        Some(
+            dirs::config_dir()?
+                .join("autostart")
+                .join("wattpeek.desktop"),
+        )
     }
 
     fn legacy_desktop_path() -> Option<PathBuf> {
-        Some(dirs::config_dir()?.join("autostart").join("bazelevs.desktop"))
+        Some(
+            dirs::config_dir()?
+                .join("autostart")
+                .join("bazelevs.desktop"),
+        )
     }
 
     fn installed_icon_path() -> Option<PathBuf> {
@@ -69,8 +77,7 @@ mod platform {
         let desktop = format!(
             "[Desktop Entry]\nType=Application\nName=WattPeek\nComment=Мониторинг заряда беспроводных устройств\nExec=\"{exe_str}\" --tray\n{icon_line}Terminal=false\nStartupNotify=false\nX-GNOME-Autostart-enabled=true\nCategories=Utility;\n"
         );
-        std::fs::write(&path, desktop)
-            .map_err(|e| format!("Не удалось записать автозапуск: {e}"))
+        std::fs::write(&path, desktop).map_err(|e| format!("Не удалось записать автозапуск: {e}"))
     }
 }
 
@@ -103,7 +110,8 @@ mod platform {
         let subkey = to_wide_nul(RUN_SUBKEY);
         let value = to_wide_nul(VALUE_NAME);
         let mut hkey: HKEY = null_mut();
-        let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+        let rc =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
         if rc != 0 {
             return false;
         }

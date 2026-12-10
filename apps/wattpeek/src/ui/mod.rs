@@ -23,8 +23,6 @@ pub struct WattPeekApp {
     show_diagnostics: bool,
     diag_copied_until: Option<f64>,
     show_close_modal: bool,
-    editing_id: Option<String>,
-    editing_buf: String,
     applied_theme: Option<UiTheme>,
     logo_texture: Option<egui::TextureHandle>,
     settings_scroll: SmoothScrollState,
@@ -38,6 +36,7 @@ pub struct WattPeekApp {
     last_saved_mini_pos: Option<[f32; 2]>,
     saved_hud_pos: Option<Pos2>,
     animated_pct: std::collections::HashMap<String, f32>,
+    pub(super) expanded_device: Option<String>,
 }
 
 impl WattPeekApp {
@@ -66,8 +65,6 @@ impl WattPeekApp {
             show_diagnostics: false,
             diag_copied_until: None,
             show_close_modal: false,
-            editing_id: None,
-            editing_buf: String::new(),
             applied_theme: Some(initial_theme),
             logo_texture,
             settings_scroll: SmoothScrollState::default(),
@@ -81,6 +78,7 @@ impl WattPeekApp {
             last_saved_mini_pos: initial_cfg.mini_pos,
             saved_hud_pos: None,
             animated_pct: std::collections::HashMap::new(),
+            expanded_device: None,
         }
     }
 }
@@ -143,7 +141,10 @@ impl eframe::App for WattPeekApp {
             self.enter_mini_mode(ctx, &cfg_snap, false);
         }
 
-        if ctx.input(|i| i.viewport().close_requested()) && !self.show_close_modal {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.show_close_modal
+            && !self.client.is_closing()
+        {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.show_close_modal = true;
         }
@@ -151,10 +152,14 @@ impl eframe::App for WattPeekApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.show_close_modal {
                 self.show_close_modal = false;
-            } else if self.mini_mode {
-                self.exit_mini_mode(ctx);
-            } else if self.show_settings {
-                self.show_settings = false;
+            } else if !ctx.wants_keyboard_input() {
+                if self.mini_mode {
+                    self.exit_mini_mode(ctx);
+                } else if self.show_settings {
+                    self.show_settings = false;
+                } else {
+                    self.client.send(crate::ipc::ClientMsg::HideToTray);
+                }
             }
         }
 
@@ -237,11 +242,11 @@ impl eframe::App for WattPeekApp {
                     });
                     self.settings_scroll = settings_scroll;
                 } else {
-                    self.render_device_list(ui, &pal, style, cfg, &snap.devices);
+                    self.render_device_list(ui, &pal, style, cfg, &snap.devices, &snap.histories);
                 }
 
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    self.render_footer(ui, &pal, style, cfg, &snap.devices);
+                    self.render_footer(ui, &pal, style, cfg, &snap.devices, snap.update.as_ref());
                 });
             });
 

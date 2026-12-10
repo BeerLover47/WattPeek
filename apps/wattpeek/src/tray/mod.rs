@@ -5,10 +5,10 @@ mod linux;
 mod windows;
 
 use crate::i18n;
-use battmon_core::{AppConfig, ChargingState, DeviceBattery, DeviceCategory, UiLanguage};
+use battmon_core::{ChargingState, DeviceBattery, DeviceCategory, UiLanguage};
 
 /// Builds the tray tooltip description used on Linux StatusNotifier.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn format_tray_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
     let visible: Vec<_> = devices
         .iter()
@@ -28,6 +28,7 @@ fn format_tray_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
         .join("\n")
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn shorten_name_chars(name: &str, max_chars: usize) -> String {
     let chars: Vec<char> = name.trim().chars().collect();
     if chars.len() <= max_chars {
@@ -108,7 +109,8 @@ fn format_tray_device_label(dev: &DeviceBattery, lang: UiLanguage) -> String {
     format!("{} — {pct}{suffix}", dev.display_name())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayGlyph {
     Headphones,
     Earbuds,
@@ -118,16 +120,19 @@ enum TrayGlyph {
     Battery,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl TrayGlyph {
     fn from_devices(devices: &[DeviceBattery]) -> Self {
         let visible: Vec<&DeviceBattery> = devices
             .iter()
             .filter(|d| !d.hidden && !d.sleeping)
             .collect();
-        if let Some(audio) = visible
-            .iter()
-            .find(|d| matches!(d.category, DeviceCategory::Earbuds | DeviceCategory::Headphones))
-        {
+        if let Some(audio) = visible.iter().find(|d| {
+            matches!(
+                d.category,
+                DeviceCategory::Earbuds | DeviceCategory::Headphones
+            )
+        }) {
             return match audio.category {
                 DeviceCategory::Earbuds => Self::Earbuds,
                 _ => Self::Headphones,
@@ -144,52 +149,6 @@ impl TrayGlyph {
     }
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TrayVisual {
-    AppLogo,
-    Glyph(TrayGlyph),
-    Badge { percent: u8, charging: ChargingState },
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn select_tray_device<'a>(
-    devices: &'a [DeviceBattery],
-    cfg: &AppConfig,
-) -> Option<&'a DeviceBattery> {
-    let visible: Vec<&DeviceBattery> = devices
-        .iter()
-        .filter(|d| !d.hidden && !d.sleeping && d.percent.is_some())
-        .collect();
-    if let Some(pinned_id) = cfg.tray_device_id.as_deref() {
-        if let Some(pinned) = visible.iter().copied().find(|d| d.id == pinned_id) {
-            return Some(pinned);
-        }
-    }
-    visible.first().copied()
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-impl TrayVisual {
-    fn from_snapshot(devices: &[DeviceBattery], cfg: &AppConfig) -> Self {
-        if cfg.tray_show_percent {
-            if let Some(dev) = select_tray_device(devices, cfg) {
-                if let Some(percent) = dev.percent {
-                    return Self::Badge {
-                        percent: percent.min(100),
-                        charging: dev.charging,
-                    };
-                }
-            }
-        }
-        if cfg!(target_os = "windows") {
-            Self::AppLogo
-        } else {
-            Self::Glyph(TrayGlyph::from_devices(devices))
-        }
-    }
-}
-
 #[cfg(target_os = "linux")]
 pub use linux::spawn_tray;
 
@@ -201,7 +160,7 @@ pub fn spawn_tray(_backend: std::sync::Arc<crate::backend::DaemonBackend>) {}
 
 #[cfg(test)]
 mod tests {
-    use super::icons::{render_app_logo_rgba, render_tray_badge_rgba};
+    use super::icons::{render_app_logo_rgba, render_symbolic_rgba};
     use super::*;
     use battmon_core::ConnectionKind;
 
@@ -210,7 +169,6 @@ mod tests {
             id: id.into(),
             name: "Device".into(),
             raw_name: None,
-            alias: None,
             category: DeviceCategory::Mouse,
             connection: ConnectionKind::UsbDongle,
             percent: Some(pct),
@@ -223,46 +181,6 @@ mod tests {
             hidden: false,
             sleeping: false,
         }
-    }
-
-    #[test]
-    fn renders_32x32_badge_for_single_double_and_100_percent() {
-        for pct in [5, 75, 100] {
-            let rgba = render_tray_badge_rgba(pct, ChargingState::Discharging);
-            assert_eq!(rgba.len(), 32 * 32 * 4);
-            assert!(rgba.iter().skip(3).step_by(4).any(|&a| a > 200));
-        }
-    }
-
-    #[test]
-    fn selects_pinned_or_first_lowest_device_for_tray() {
-        let devs = vec![sample_dev("mouse", 75), sample_dev("headset", 91)];
-        let mut cfg = AppConfig::default();
-        assert_eq!(
-            select_tray_device(&devs, &cfg).map(|d| d.id.as_str()),
-            Some("mouse")
-        );
-
-        cfg.tray_device_id = Some("headset".into());
-        assert_eq!(
-            select_tray_device(&devs, &cfg).map(|d| d.id.as_str()),
-            Some("headset")
-        );
-
-        cfg.tray_device_id = Some("offline".into());
-        assert_eq!(
-            select_tray_device(&devs, &cfg).map(|d| d.id.as_str()),
-            Some("mouse")
-        );
-
-        let mut sleeping_mouse = sample_dev("mouse", 75);
-        sleeping_mouse.sleeping = true;
-        let active_headset = sample_dev("headset", 91);
-        cfg.tray_device_id = Some("mouse".into());
-        assert_eq!(
-            select_tray_device(&[sleeping_mouse, active_headset], &cfg).map(|d| d.id.as_str()),
-            Some("headset")
-        );
     }
 
     #[test]
@@ -291,5 +209,48 @@ mod tests {
         let (rgba, w, h) = render_app_logo_rgba();
         assert!(w >= 24 && h >= 24);
         assert_eq!(rgba.len(), (w * h * 4) as usize);
+    }
+
+    #[test]
+    fn renders_symbolic_glyphs_for_linux_tray() {
+        assert_eq!(TrayGlyph::from_devices(&[]), TrayGlyph::Battery);
+
+        let mouse = sample_dev("mouse", 75);
+        assert_eq!(
+            TrayGlyph::from_devices(std::slice::from_ref(&mouse)),
+            TrayGlyph::Mouse
+        );
+
+        let mut earbuds = sample_dev("buds", 80);
+        earbuds.category = DeviceCategory::Earbuds;
+        assert_eq!(
+            TrayGlyph::from_devices(&[mouse.clone(), earbuds.clone()]),
+            TrayGlyph::Earbuds
+        );
+
+        let mut hidden_buds = earbuds.clone();
+        hidden_buds.hidden = true;
+        let mut sleeping_mouse = mouse.clone();
+        sleeping_mouse.sleeping = true;
+        assert_eq!(
+            TrayGlyph::from_devices(&[hidden_buds, sleeping_mouse]),
+            TrayGlyph::Battery
+        );
+
+        for glyph in [
+            TrayGlyph::Headphones,
+            TrayGlyph::Earbuds,
+            TrayGlyph::Mouse,
+            TrayGlyph::Keyboard,
+            TrayGlyph::Gamepad,
+            TrayGlyph::Battery,
+        ] {
+            let rgba = render_symbolic_rgba(glyph);
+            assert_eq!(rgba.len(), 24 * 24 * 4);
+            assert!(
+                rgba.iter().skip(3).step_by(4).any(|&a| a > 0),
+                "expected non-zero alpha pixels for {glyph:?}"
+            );
+        }
     }
 }

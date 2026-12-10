@@ -329,11 +329,7 @@ fn query_lamzu_battery(dev: &HidDevice) -> LamzuProbeResult {
 
 /// Polls a LAMZU Aurora (`VID 0x373E`) vendor HID interface and returns
 /// `Matched` / `Sleeping` / `Unmatched` / `NotApplicable`.
-pub fn poll_lamzu_with_status(
-    dev: &HidDevice,
-    info: &DeviceInfo,
-    now: u64,
-) -> VendorPollStatus {
+pub fn poll_lamzu_with_status(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPollStatus {
     let vid = info.vendor_id();
     let pid = info.product_id();
     if !is_lamzu_vendor_interface(vid, info.usage_page()) {

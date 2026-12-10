@@ -1,13 +1,16 @@
 use crate::i18n;
-use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto};
+use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto, UpdateInfo};
 use battmon_core::{
-    AppConfig, BatteryProvider, DeviceAggregator, DeviceBattery, DiagnosticSnapshot, MockProvider,
-    NotificationEvent, ProbeEntry, ProviderStatus, UiLanguage,
+    AppConfig, BatteryProvider, ChargingState, DeviceAggregator, DeviceBattery, DiagnosticSnapshot,
+    MockProvider, NotificationEvent, ProbeEntry, ProviderStatus, UiLanguage,
 };
 use battmon_providers_hid::HidBatteryProvider;
 use battmon_providers_linux::{BluezProvider, SysfsPowerProvider, UPowerProvider};
-use battmon_providers_windows::{WindowsBleGattProvider, WindowsPnpProvider, WindowsXInputProvider};
+use battmon_providers_windows::{
+    WindowsBleGattProvider, WindowsPnpProvider, WindowsXInputProvider,
+};
 use notify_rust::{Notification, Urgency};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,10 +27,13 @@ pub struct DaemonBackend {
     aggregator: Mutex<DeviceAggregator>,
     devices: RwLock<Vec<DeviceBattery>>,
     diagnostics: RwLock<DiagnosticSnapshot>,
+    histories: RwLock<HashMap<String, Vec<(u64, u8)>>>,
+    update: RwLock<Option<UpdateInfo>>,
     hud_child: Mutex<Option<Child>>,
     ipc_port: Mutex<u16>,
     wake_poll: Notify,
     tray_wake: Notify,
+    update_wake: Notify,
     server_tx: broadcast::Sender<ServerMsg>,
     mock: MockProvider,
     hid: HidBatteryProvider,
@@ -61,10 +67,13 @@ impl DaemonBackend {
             aggregator: Mutex::new(DeviceAggregator::new()),
             devices: RwLock::new(Vec::new()),
             diagnostics: RwLock::new(DiagnosticSnapshot::default()),
+            histories: RwLock::new(HashMap::new()),
+            update: RwLock::new(None),
             hud_child: Mutex::new(None),
             ipc_port: Mutex::new(0),
             wake_poll: Notify::new(),
             tray_wake: Notify::new(),
+            update_wake: Notify::new(),
             server_tx,
             mock: MockProvider::new(),
             hid: HidBatteryProvider::new(),
@@ -83,8 +92,23 @@ impl DaemonBackend {
             devices: self.devices.read().map(|g| g.clone()).unwrap_or_default(),
             config: self.config_snapshot(),
             autostart_enabled: crate::autostart::is_enabled(),
-            diagnostics: self.diagnostics.read().map(|g| g.clone()).unwrap_or_default(),
+            diagnostics: self
+                .diagnostics
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_default(),
+            histories: self.histories.read().map(|g| g.clone()).unwrap_or_default(),
+            update: self.update.read().map(|g| g.clone()).unwrap_or_default(),
         }
+    }
+
+    pub fn set_update(&self, info: Option<UpdateInfo>) {
+        if let Ok(mut guard) = self.update.write() {
+            *guard = info;
+        }
+        let _ = self
+            .server_tx
+            .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
     }
 
     pub fn config_snapshot(&self) -> AppConfig {
@@ -93,13 +117,34 @@ impl DaemonBackend {
 
     pub fn set_config(&self, cfg: AppConfig) {
         let clean = cfg.sanitized();
-        let demo_changed = self
+        let (demo_changed, hotkey_changed, check_updates_changed) = self
             .config
             .read()
-            .map(|g| g.demo_mode != clean.demo_mode)
-            .unwrap_or(false);
+            .map(|g| {
+                (
+                    g.demo_mode != clean.demo_mode,
+                    g.hotkey != clean.hotkey || g.hotkey_enabled != clean.hotkey_enabled,
+                    g.check_updates != clean.check_updates,
+                )
+            })
+            .unwrap_or((false, false, false));
         if let Ok(mut guard) = self.config.write() {
             *guard = clean.clone();
+        }
+        if check_updates_changed {
+            if clean.check_updates {
+                self.update_wake.notify_one();
+            } else {
+                if let Ok(mut guard) = self.update.write() {
+                    *guard = None;
+                }
+                let _ = self
+                    .server_tx
+                    .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+            }
+        }
+        if hotkey_changed {
+            crate::hotkey::reload();
         }
         if demo_changed {
             if let Ok(mut devs) = self.devices.write() {
@@ -109,7 +154,12 @@ impl DaemonBackend {
                     devs.retain(|d| !d.id.starts_with("mock:"));
                 }
             }
-            let _ = self.server_tx.send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+            if let Ok(mut hist) = self.histories.write() {
+                hist.clear();
+            }
+            let _ = self
+                .server_tx
+                .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
         }
         if let Err(err) = clean.save_to_file(&self.config_path) {
             warn!("Failed to persist config: {err}");
@@ -132,6 +182,10 @@ impl DaemonBackend {
         self.tray_wake.notified().await;
     }
 
+    pub async fn wait_update_wake(&self) {
+        self.update_wake.notified().await;
+    }
+
     pub fn is_hud_open(&self) -> bool {
         let Ok(mut guard) = self.hud_child.lock() else {
             return false;
@@ -145,25 +199,61 @@ impl DaemonBackend {
         false
     }
 
-    fn spawn_hud_process(&self) {
+    fn ensure_hud_or_send(&self, msg_if_open: ServerMsg) {
         let port = *self.ipc_port.lock().unwrap();
-        if port == 0 {
-            return;
-        }
-        let Ok(exe) = std::env::current_exe() else {
-            warn!("Cannot resolve current_exe() to spawn HUD");
-            return;
+        let mut spawned = false;
+        let already_open = {
+            let Ok(mut guard) = self.hud_child.lock() else {
+                return;
+            };
+            let alive = if let Some(child) = guard.as_mut() {
+                match child.try_wait() {
+                    Ok(None) => true,
+                    _ => {
+                        *guard = None;
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+
+            if alive {
+                true
+            } else {
+                if port != 0 {
+                    match std::env::current_exe() {
+                        Ok(exe) => {
+                            info!("Spawning HUD: {} --hud {port}", exe.display());
+                            match Command::new(&exe)
+                                .arg("--hud")
+                                .arg(port.to_string())
+                                .spawn()
+                            {
+                                Ok(child) => {
+                                    info!("Spawned HUD process pid={}", child.id());
+                                    *guard = Some(child);
+                                    spawned = true;
+                                }
+                                Err(err) => {
+                                    warn!("Failed to launch HUD window: {err}");
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            warn!("Cannot resolve current_exe() to spawn HUD: {err}");
+                        }
+                    }
+                }
+                false
+            }
         };
-        info!("Spawning HUD: {} --hud {port}", exe.display());
-        match Command::new(&exe).arg("--hud").arg(port.to_string()).spawn() {
-            Ok(child) => {
-                info!("Spawned HUD process pid={}", child.id());
-                *self.hud_child.lock().unwrap() = Some(child);
-                self.tray_wake.notify_waiters();
-            }
-            Err(err) => {
-                warn!("Failed to launch HUD window: {err}");
-            }
+
+        if already_open {
+            let _ = self.server_tx.send(msg_if_open);
+            self.tray_wake.notify_waiters();
+        } else if spawned {
+            self.tray_wake.notify_waiters();
         }
     }
 
@@ -171,26 +261,18 @@ impl DaemonBackend {
         if self.config_snapshot().mini_mode {
             self.update_config(|c| c.mini_mode = false);
         }
-        if self.is_hud_open() {
-            let _ = self.server_tx.send(ServerMsg::FocusHud);
-            self.tray_wake.notify_waiters();
-            return;
-        }
-        self.spawn_hud_process();
+        self.ensure_hud_or_send(ServerMsg::FocusHud);
     }
 
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn show_overlay(&self) {
         if !self.config_snapshot().mini_mode {
             self.update_config(|c| c.mini_mode = true);
         }
-        if self.is_hud_open() {
-            let _ = self.server_tx.send(ServerMsg::EnterMiniMode);
-            self.tray_wake.notify_waiters();
-            return;
-        }
-        self.spawn_hud_process();
+        self.ensure_hud_or_send(ServerMsg::EnterMiniMode);
     }
 
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn hide_overlay(&self) {
         if self.config_snapshot().mini_mode {
             self.update_config(|c| c.mini_mode = false);
@@ -224,6 +306,7 @@ impl DaemonBackend {
         }
     }
 
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn toggle_overlay(&self) {
         let is_open = self.is_hud_open();
         let in_mini = self.config_snapshot().mini_mode;
@@ -335,13 +418,15 @@ impl DaemonBackend {
                 Self::collect_provider(&self.win_xinput, log_first),
             );
             let mut combined = Vec::new();
-            let mut add_res = |(devs, probes, status): (Vec<DeviceBattery>, Vec<ProbeEntry>, ProviderStatus), include_status: bool| {
-                combined.extend(devs);
-                if include_status {
-                    diag.probes.extend(probes);
-                    diag.providers.push(status);
-                }
-            };
+            let mut add_res =
+                |(devs, probes, status): (Vec<DeviceBattery>, Vec<ProbeEntry>, ProviderStatus),
+                 include_status: bool| {
+                    combined.extend(devs);
+                    if include_status {
+                        diag.probes.extend(probes);
+                        diag.providers.push(status);
+                    }
+                };
             add_res(hid_res, true);
             add_res(upower_res, cfg!(target_os = "linux"));
             add_res(sysfs_res, cfg!(target_os = "linux"));
@@ -364,9 +449,25 @@ impl DaemonBackend {
             return self.snapshot();
         }
 
-        let (devices, alerts): (Vec<DeviceBattery>, Vec<NotificationEvent>) = {
+        let ((devices, alerts), agg_histories) = {
             let mut agg = self.aggregator.lock().unwrap();
-            agg.ingest_at(raw, &cfg, now)
+            let res = agg.ingest_at(raw, &cfg, now);
+            let hist = agg.history_snapshot();
+            (res, hist)
+        };
+
+        let histories = if !force_real && cfg.demo_mode {
+            let mut demo_map = HashMap::new();
+            for dev in &devices {
+                if dev.id.starts_with("mock:") && dev.charging != ChargingState::Charging {
+                    if let Some(pct) = dev.percent {
+                        demo_map.insert(dev.id.clone(), battmon_core::mock::demo_history(pct, now));
+                    }
+                }
+            }
+            demo_map
+        } else {
+            agg_histories
         };
 
         if let Ok(mut guard) = self.devices.write() {
@@ -374,6 +475,9 @@ impl DaemonBackend {
         }
         if let Ok(mut guard) = self.diagnostics.write() {
             *guard = diag.clone();
+        }
+        if let Ok(mut guard) = self.histories.write() {
+            *guard = histories.clone();
         }
 
         for alert in alerts {
@@ -385,8 +489,12 @@ impl DaemonBackend {
             config: cfg,
             autostart_enabled: crate::autostart::is_enabled(),
             diagnostics: diag,
+            histories,
+            update: self.update.read().map(|g| g.clone()).unwrap_or_default(),
         };
-        let _ = self.server_tx.send(ServerMsg::Snapshot(Box::new(dto.clone())));
+        let _ = self
+            .server_tx
+            .send(ServerMsg::Snapshot(Box::new(dto.clone())));
         self.tray_wake.notify_waiters();
         dto
     }
@@ -512,6 +620,7 @@ impl DaemonBackend {
                     let _ = tx_out.send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
                 }
                 ClientMsg::ShowHud => backend.show_hud(),
+                ClientMsg::ToggleHud => backend.toggle_hud(),
                 ClientMsg::UpdateConfig(cfg) => backend.set_config(cfg),
                 ClientMsg::SetAutostart(enable) => {
                     if let Err(err) = crate::autostart::set_enabled(enable) {

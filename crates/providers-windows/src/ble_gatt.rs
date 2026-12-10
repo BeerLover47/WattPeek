@@ -109,8 +109,8 @@ fn extract_battery_byte(read_res: &GattReadResult) -> Result<u8, String> {
     let val = read_res
         .Value()
         .map_err(|e| format!("GattReadResult::Value failed: {e}"))?;
-    let reader = DataReader::FromBuffer(&val)
-        .map_err(|e| format!("DataReader::FromBuffer failed: {e}"))?;
+    let reader =
+        DataReader::FromBuffer(&val).map_err(|e| format!("DataReader::FromBuffer failed: {e}"))?;
     let len = reader
         .UnconsumedBufferLength()
         .map_err(|e| format!("UnconsumedBufferLength failed: {e}"))?;
@@ -225,7 +225,11 @@ fn probe_ble_device(info: &DeviceInformation, now: u64) -> (Option<DeviceBattery
         let label = info_name.unwrap_or_else(|| "<unknown BLE device>".into());
         return (
             None,
-            make_probe(label, ProbeOutcome::Skipped, "DeviceInformation::Id missing"),
+            make_probe(
+                label,
+                ProbeOutcome::Skipped,
+                "DeviceInformation::Id missing",
+            ),
         );
     };
     let id_str = id.to_string();
@@ -357,16 +361,13 @@ fn probe_ble_device(info: &DeviceInformation, now: u64) -> (Option<DeviceBattery
         return (None, make_probe(label, outcome, detail));
     };
 
-    let category = DeviceBattery::infer_category_from_name(
-        raw_name.as_deref().unwrap_or_default(),
-    );
+    let category = DeviceBattery::infer_category_from_name(raw_name.as_deref().unwrap_or_default());
     let device = DeviceBattery {
         id: format!("blegatt:{id_str}"),
         category,
         connection: ConnectionKind::BluetoothLE,
         name: category.label_ru().into(),
         raw_name,
-        alias: None,
         percent: Some(pct),
         sub_batteries: Vec::new(),
         charging: ChargingState::Unknown,
@@ -464,7 +465,8 @@ mod tests {
         let sta_ok = std::thread::spawn(|| {
             let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
             assert!(hr == S_OK || hr == S_FALSE);
-            let guard = ComGuard::init_mta().expect("MTA init on STA thread should ignore RPC_E_CHANGED_MODE");
+            let guard = ComGuard::init_mta()
+                .expect("MTA init on STA thread should ignore RPC_E_CHANGED_MODE");
             assert!(!guard.should_uninit);
             drop(guard);
             unsafe { CoUninitialize() };

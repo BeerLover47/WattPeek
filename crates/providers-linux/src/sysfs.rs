@@ -1,7 +1,5 @@
 use async_trait::async_trait;
-use battmon_core::{
-    BatteryProvider, ChargingState, ConnectionKind, DeviceBattery, ProviderError,
-};
+use battmon_core::{BatteryProvider, ChargingState, ConnectionKind, DeviceBattery, ProviderError};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -83,8 +81,7 @@ impl SysfsPowerProvider {
         );
         let category = DeviceBattery::infer_category_from_name(&hint);
 
-        let connection = if canonical_target.contains("bluetooth") || entry_name.contains("bluez")
-        {
+        let connection = if canonical_target.contains("bluetooth") || entry_name.contains("bluez") {
             ConnectionKind::Bluetooth
         } else if canonical_target.contains("hid") || canonical_target.contains("usb") {
             ConnectionKind::UsbDongle
@@ -105,7 +102,6 @@ impl SysfsPowerProvider {
             id: stable_id,
             name: category.label_ru().into(),
             raw_name,
-            alias: None,
             category,
             connection,
             percent: Some(capacity),
@@ -175,7 +171,11 @@ mod tests {
         fs::write(ps_ctrl.join("scope"), "Device\n").unwrap();
         fs::write(ps_ctrl.join("capacity"), "65\n").unwrap();
         fs::write(ps_ctrl.join("status"), "Discharging\n").unwrap();
-        fs::write(ps_ctrl.join("model_name"), "DualSense Wireless Controller\n").unwrap();
+        fs::write(
+            ps_ctrl.join("model_name"),
+            "DualSense Wireless Controller\n",
+        )
+        .unwrap();
         fs::write(ps_ctrl.join("voltage_now"), "3850000\n").unwrap();
 
         let devs = SysfsPowerProvider::scan_root(&tmp, 1234);

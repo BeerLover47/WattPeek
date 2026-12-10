@@ -2,11 +2,13 @@
 
 mod autostart;
 mod backend;
+mod hotkey;
 mod i18n;
 mod ipc;
 mod taskbar_widget;
 mod tray;
 mod ui;
+mod updater;
 
 use backend::DaemonBackend;
 use eframe::egui;
@@ -66,8 +68,9 @@ fn init_logging(is_hud: bool) {
         prev_hook(info);
     }));
 
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,wgpu_hal=warn,wgpu_core=warn,naga=warn"));
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new("info,wgpu_hal=warn,wgpu_core=warn,naga=warn")
+    });
 
     if let Some(f) = file {
         let _ = tracing_subscriber::fmt()
@@ -123,9 +126,9 @@ fn configure_windows_wgpu(native_options: &mut eframe::NativeOptions) {
         let tiers = [
             (
                 "hardware DX12",
-                adapters
-                    .iter()
-                    .find(|a| is_compat(a) && is_hw(a) && a.get_info().backend == wgpu::Backend::Dx12),
+                adapters.iter().find(|a| {
+                    is_compat(a) && is_hw(a) && a.get_info().backend == wgpu::Backend::Dx12
+                }),
             ),
             (
                 "DX12",
@@ -260,6 +263,7 @@ fn main() -> eframe::Result<()> {
     init_logging(is_hud);
 
     let mut start_with_hud = true;
+    let mut wake_action = ipc::WakeAction::Show;
     let mut run_diag_once = false;
     let mut args = raw_args.into_iter();
     while let Some(flag) = args.next() {
@@ -273,6 +277,10 @@ fn main() -> eframe::Result<()> {
             std::process::exit(2);
         } else if flag == "--tray" {
             start_with_hud = false;
+            wake_action = ipc::WakeAction::None;
+        } else if flag == "--toggle" {
+            start_with_hud = true;
+            wake_action = ipc::WakeAction::Toggle;
         } else if flag == "--diag" {
             run_diag_once = true;
         }
@@ -294,8 +302,8 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    // Single-instance check: if daemon is already alive in tray, wake HUD unless started via --tray.
-    if ipc::try_wake_existing_daemon(start_with_hud) {
+    // Single-instance check: if daemon is already alive in tray, wake/toggle HUD unless started via --tray.
+    if ipc::try_wake_existing_daemon_with(wake_action) {
         return Ok(());
     }
 
@@ -307,7 +315,9 @@ fn main() -> eframe::Result<()> {
     rt.block_on(async move {
         let backend = DaemonBackend::new();
         tray::spawn_tray(backend.clone());
+        updater::spawn_update_checker(backend.clone());
         taskbar_widget::spawn_taskbar_widget(backend.clone());
+        hotkey::spawn_global_hotkey(backend.clone());
         backend.run_daemon_loop(start_with_hud).await;
     });
 

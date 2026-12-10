@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Application UI language (English by default, Russian as secondary).
@@ -188,15 +188,15 @@ pub struct AppConfig {
     pub show_device_names: bool,
     pub show_telemetry: bool,
     pub fast_polling: bool,
-    pub tray_show_percent: bool,
     pub taskbar_widget: bool,
     pub taskbar_position: TaskbarPosition,
     pub taskbar_custom_x: Option<f32>,
-    pub tray_device_id: Option<String>,
     pub mini_mode: bool,
     pub mini_position: OverlayPosition,
     pub mini_pos: Option<[f32; 2]>,
-    pub aliases: HashMap<String, String>,
+    pub hotkey_enabled: bool,
+    pub hotkey: String,
+    pub check_updates: bool,
     pub hidden_devices: HashSet<String>,
 }
 
@@ -217,15 +217,15 @@ impl Default for AppConfig {
             show_device_names: false,
             show_telemetry: false,
             fast_polling: false,
-            tray_show_percent: false,
             taskbar_widget: true,
             taskbar_position: TaskbarPosition::NearTray,
             taskbar_custom_x: None,
-            tray_device_id: None,
             mini_mode: false,
             mini_position: OverlayPosition::TopRight,
             mini_pos: None,
-            aliases: HashMap::new(),
+            hotkey_enabled: true,
+            hotkey: "Ctrl+Shift+B".to_string(),
+            check_updates: true,
             hidden_devices: HashSet::new(),
         }
     }
@@ -248,6 +248,10 @@ impl AppConfig {
                 0.5
             }
         });
+        match crate::hotkey::HotkeySpec::parse(&self.hotkey) {
+            Ok(spec) => self.hotkey = spec.to_string(),
+            Err(_) => self.hotkey = "Ctrl+Shift+B".to_string(),
+        }
         self
     }
 
@@ -284,12 +288,23 @@ mod tests {
 
     #[test]
     fn legacy_layouts_deserialize_to_tiles() {
-        for legacy in ["flyout", "minimal", "compact", "meter", "studio", "tiles", "future_mode"] {
+        for legacy in [
+            "flyout",
+            "minimal",
+            "compact",
+            "meter",
+            "studio",
+            "tiles",
+            "future_mode",
+        ] {
             let json = format!(r#"{{"layout":"{legacy}"}}"#);
             let cfg: AppConfig = serde_json::from_str(&json).expect("config should deserialize");
             assert_eq!(cfg.layout, UiLayout::Tiles);
         }
-        assert_eq!(serde_json::to_string(&UiLayout::Tiles).unwrap(), r#""tiles""#);
+        assert_eq!(
+            serde_json::to_string(&UiLayout::Tiles).unwrap(),
+            r#""tiles""#
+        );
     }
 
     #[test]
@@ -305,5 +320,70 @@ mod tests {
         .sanitized();
         assert_eq!(custom.taskbar_position, TaskbarPosition::Custom);
         assert_eq!(custom.taskbar_custom_x, Some(1.0));
+    }
+
+    #[test]
+    fn hotkey_and_updates_defaults_and_sanitization() {
+        let legacy: AppConfig =
+            serde_json::from_str(r#"{"poll_interval_secs":30,"low_threshold":20}"#)
+                .expect("legacy json without hotkey/update fields");
+        assert!(legacy.hotkey_enabled);
+        assert_eq!(legacy.hotkey, "Ctrl+Shift+B");
+        assert!(legacy.check_updates);
+
+        let empty_legacy: AppConfig = serde_json::from_str("{}").expect("empty legacy json");
+        assert!(empty_legacy.hotkey_enabled);
+        assert_eq!(empty_legacy.hotkey, "Ctrl+Shift+B");
+        assert!(empty_legacy.check_updates);
+
+        let explicit_off = serde_json::from_str::<AppConfig>(
+            r#"{"hotkey_enabled":false,"check_updates":false,"hotkey":"  alt + control + b "}"#,
+        )
+        .expect("explicit flags and messy hotkey")
+        .sanitized();
+        assert!(!explicit_off.hotkey_enabled);
+        assert!(!explicit_off.check_updates);
+        assert_eq!(explicit_off.hotkey, "Ctrl+Alt+B");
+
+        let normalized = serde_json::from_str::<AppConfig>(r#"{"hotkey":"alt + shift + f9"}"#)
+            .expect("custom hotkey")
+            .sanitized();
+        assert_eq!(normalized.hotkey, "Shift+Alt+F9");
+
+        let super_normalized =
+            serde_json::from_str::<AppConfig>(r#"{"hotkey":"  super + shift + f1 "}"#)
+                .expect("super alias hotkey")
+                .sanitized();
+        assert_eq!(super_normalized.hotkey, "Shift+Win+F1");
+
+        for invalid_hotkey in [
+            "",
+            "   ",
+            "B",
+            "F5",
+            "Ctrl+F99",
+            "Ctrl+Shift",
+            "Ctrl+A+B",
+            "not-a-hotkey",
+        ] {
+            let cfg = AppConfig {
+                hotkey: invalid_hotkey.to_string(),
+                ..Default::default()
+            }
+            .sanitized();
+            assert_eq!(
+                cfg.hotkey, "Ctrl+Shift+B",
+                "expected invalid hotkey '{invalid_hotkey}' to reset to default"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_json_with_removed_fields_deserializes() {
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{"poll_interval_secs":30,"aliases":{"dev1":"My Mouse"},"tray_show_percent":true,"tray_device_id":"mouse"}"#,
+        )
+        .expect("legacy config with removed fields should deserialize cleanly");
+        assert_eq!(cfg.poll_interval_secs, 30);
     }
 }

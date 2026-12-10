@@ -29,41 +29,219 @@ pub struct HeadsetModel {
 
 const HEADSET_MODELS: &[HeadsetModel] = &[
     // Corsair VOID / HS70 wireless series
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A14, name: "Corsair VOID Wireless", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A16, name: "Corsair VOID RGB Wireless", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A1A, name: "Corsair VOID PRO Wireless", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A1C, name: "Corsair VOID PRO Wireless SE", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A38, name: "Corsair HS70 Wireless", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A4F, name: "Corsair HS70 PRO Wireless", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A55, name: "Corsair VOID RGB ELITE Wireless", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A56, name: "Corsair VOID ELITE Wireless", protocol: HeadsetProtocol::CorsairVoid, source: "hid-corsair", id_prefix: "corsair" },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A14,
+        name: "Corsair VOID Wireless",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A16,
+        name: "Corsair VOID RGB Wireless",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A1A,
+        name: "Corsair VOID PRO Wireless",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A1C,
+        name: "Corsair VOID PRO Wireless SE",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A38,
+        name: "Corsair HS70 Wireless",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A4F,
+        name: "Corsair HS70 PRO Wireless",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A55,
+        name: "Corsair VOID RGB ELITE Wireless",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A56,
+        name: "Corsair VOID ELITE Wireless",
+        protocol: HeadsetProtocol::CorsairVoid,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
     // Corsair Bragi (Virtuoso / HS80 / HS55 / HS65 wireless)
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A3E, name: "Corsair Virtuoso RGB Wireless", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A40, name: "Corsair Virtuoso RGB Wireless SE", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A42, name: "Corsair Virtuoso RGB Wireless", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A5C, name: "Corsair Virtuoso RGB Wireless XT", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A64, name: "Corsair Virtuoso RGB Wireless XT", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A6B, name: "Corsair HS80 RGB Wireless", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A6E, name: "Corsair HS80 RGB Wireless", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A73, name: "Corsair HS80 MAX Wireless", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A75, name: "Corsair HS55 Wireless", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
-    HeadsetModel { vid: CORSAIR_VENDOR_ID, pid: 0x0A97, name: "Corsair HS65 Wireless", protocol: HeadsetProtocol::CorsairBragi, source: "hid-corsair", id_prefix: "corsair" },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A3E,
+        name: "Corsair Virtuoso RGB Wireless",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A40,
+        name: "Corsair Virtuoso RGB Wireless SE",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A42,
+        name: "Corsair Virtuoso RGB Wireless",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A5C,
+        name: "Corsair Virtuoso RGB Wireless XT",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A64,
+        name: "Corsair Virtuoso RGB Wireless XT",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A6B,
+        name: "Corsair HS80 RGB Wireless",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A6E,
+        name: "Corsair HS80 RGB Wireless",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A73,
+        name: "Corsair HS80 MAX Wireless",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A75,
+        name: "Corsair HS55 Wireless",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
+    HeadsetModel {
+        vid: CORSAIR_VENDOR_ID,
+        pid: 0x0A97,
+        name: "Corsair HS65 Wireless",
+        protocol: HeadsetProtocol::CorsairBragi,
+        source: "hid-corsair",
+        id_prefix: "corsair",
+    },
     // HyperX Cloud Flight / Cloud Flight S
-    HeadsetModel { vid: HYPERX_KINGSTON_VENDOR_ID, pid: 0x16C4, name: "HyperX Cloud Flight Wireless", protocol: HeadsetProtocol::HyperXCloudFlight, source: "hid-hyperx", id_prefix: "hyperx" },
-    HeadsetModel { vid: HYPERX_KINGSTON_VENDOR_ID, pid: 0x16C5, name: "HyperX Cloud Flight Wireless", protocol: HeadsetProtocol::HyperXCloudFlight, source: "hid-hyperx", id_prefix: "hyperx" },
-    HeadsetModel { vid: HYPERX_KINGSTON_VENDOR_ID, pid: 0x1723, name: "HyperX Cloud Flight S", protocol: HeadsetProtocol::HyperXCloud2Wireless, source: "hid-hyperx", id_prefix: "hyperx" },
+    HeadsetModel {
+        vid: HYPERX_KINGSTON_VENDOR_ID,
+        pid: 0x16C4,
+        name: "HyperX Cloud Flight Wireless",
+        protocol: HeadsetProtocol::HyperXCloudFlight,
+        source: "hid-hyperx",
+        id_prefix: "hyperx",
+    },
+    HeadsetModel {
+        vid: HYPERX_KINGSTON_VENDOR_ID,
+        pid: 0x16C5,
+        name: "HyperX Cloud Flight Wireless",
+        protocol: HeadsetProtocol::HyperXCloudFlight,
+        source: "hid-hyperx",
+        id_prefix: "hyperx",
+    },
+    HeadsetModel {
+        vid: HYPERX_KINGSTON_VENDOR_ID,
+        pid: 0x1723,
+        name: "HyperX Cloud Flight S",
+        protocol: HeadsetProtocol::HyperXCloud2Wireless,
+        source: "hid-hyperx",
+        id_prefix: "hyperx",
+    },
     // HyperX Cloud II Wireless (Kingston & HP)
-    HeadsetModel { vid: HYPERX_KINGSTON_VENDOR_ID, pid: 0x1718, name: "HyperX Cloud II Wireless", protocol: HeadsetProtocol::HyperXCloud2Wireless, source: "hid-hyperx", id_prefix: "hyperx" },
-    HeadsetModel { vid: HYPERX_HP_VENDOR_ID, pid: 0x018B, name: "HyperX Cloud II Wireless", protocol: HeadsetProtocol::HyperXCloud2Wireless, source: "hid-hyperx", id_prefix: "hyperx" },
-    HeadsetModel { vid: HYPERX_HP_VENDOR_ID, pid: 0x0696, name: "HyperX Cloud II Core Wireless", protocol: HeadsetProtocol::HyperXCloud2Wireless, source: "hid-hyperx", id_prefix: "hyperx" },
+    HeadsetModel {
+        vid: HYPERX_KINGSTON_VENDOR_ID,
+        pid: 0x1718,
+        name: "HyperX Cloud II Wireless",
+        protocol: HeadsetProtocol::HyperXCloud2Wireless,
+        source: "hid-hyperx",
+        id_prefix: "hyperx",
+    },
+    HeadsetModel {
+        vid: HYPERX_HP_VENDOR_ID,
+        pid: 0x018B,
+        name: "HyperX Cloud II Wireless",
+        protocol: HeadsetProtocol::HyperXCloud2Wireless,
+        source: "hid-hyperx",
+        id_prefix: "hyperx",
+    },
+    HeadsetModel {
+        vid: HYPERX_HP_VENDOR_ID,
+        pid: 0x0696,
+        name: "HyperX Cloud II Core Wireless",
+        protocol: HeadsetProtocol::HyperXCloud2Wireless,
+        source: "hid-hyperx",
+        id_prefix: "hyperx",
+    },
     // HyperX Cloud Alpha Wireless
-    HeadsetModel { vid: HYPERX_HP_VENDOR_ID, pid: 0x098D, name: "HyperX Cloud Alpha Wireless", protocol: HeadsetProtocol::HyperXCloudAlphaWireless, source: "hid-hyperx", id_prefix: "hyperx" },
+    HeadsetModel {
+        vid: HYPERX_HP_VENDOR_ID,
+        pid: 0x098D,
+        name: "HyperX Cloud Alpha Wireless",
+        protocol: HeadsetProtocol::HyperXCloudAlphaWireless,
+        source: "hid-hyperx",
+        id_prefix: "hyperx",
+    },
 ];
 
 /// Parsed headset status from Corsair / HyperX HID responses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeadsetReading {
-    Online { percent: u8, charging: ChargingState },
+    Online {
+        percent: u8,
+        charging: ChargingState,
+    },
     Sleeping,
 }
 
@@ -220,9 +398,12 @@ fn exchange_packet<T>(
 
 fn query_corsair_bragi(dev: &HidDevice) -> Option<HeadsetReading> {
     for subdev in [0x01u8, 0x00u8] {
-        let Some(lvl_res) =
-            exchange_packet(dev, &[0x00, 0x08, subdev, 0x02, 0x0F], 65, parse_corsair_bragi_property)
-        else {
+        let Some(lvl_res) = exchange_packet(
+            dev,
+            &[0x00, 0x08, subdev, 0x02, 0x0F],
+            65,
+            parse_corsair_bragi_property,
+        ) else {
             continue;
         };
         let Ok(permille) = lvl_res else {
@@ -277,8 +458,13 @@ fn query_hyperx_alpha(dev: &HidDevice) -> Option<HeadsetReading> {
     }
 
     let percent = percent?;
-    let charging = exchange_packet(dev, &[0x21, 0xBB, 0x0C], 64, parse_hyperx_cloud_alpha_charging)
-        .unwrap_or(ChargingState::Unknown);
+    let charging = exchange_packet(
+        dev,
+        &[0x21, 0xBB, 0x0C],
+        64,
+        parse_hyperx_cloud_alpha_charging,
+    )
+    .unwrap_or(ChargingState::Unknown);
     Some(HeadsetReading::Online { percent, charging })
 }
 
@@ -298,23 +484,25 @@ pub fn poll_corsair_hyperx_with_status(
     }
 
     let reading = match model.protocol {
-        HeadsetProtocol::CorsairVoid => {
-            exchange_packet(dev, &[0xC9, 0x64], 64, parse_corsair_void)
-        }
+        HeadsetProtocol::CorsairVoid => exchange_packet(dev, &[0xC9, 0x64], 64, parse_corsair_void),
         HeadsetProtocol::CorsairBragi => query_corsair_bragi(dev),
         HeadsetProtocol::HyperXCloudFlight => {
             exchange_packet(dev, &[0x21, 0xFF, 0x05], 64, parse_hyperx_cloud_flight)
         }
-        HeadsetProtocol::HyperXCloud2Wireless => {
-            exchange_packet(dev, &[0x06, 0xFF, 0xBB, 0x02], 64, parse_hyperx_cloud2_wireless)
-        }
+        HeadsetProtocol::HyperXCloud2Wireless => exchange_packet(
+            dev,
+            &[0x06, 0xFF, 0xBB, 0x02],
+            64,
+            parse_hyperx_cloud2_wireless,
+        ),
         HeadsetProtocol::HyperXCloudAlphaWireless => query_hyperx_alpha(dev),
     };
 
     match reading {
         Some(HeadsetReading::Online { percent, charging }) => {
             let serial = crate::device_serial_or_vid_pid(info);
-            let raw_name = crate::clean_product_name(info).unwrap_or_else(|| model.name.to_string());
+            let raw_name =
+                crate::clean_product_name(info).unwrap_or_else(|| model.name.to_string());
             VendorPollStatus::Matched(vec![crate::build_hid_device(
                 format!("{}:{pid:04x}:{serial}", model.id_prefix),
                 Some(raw_name),

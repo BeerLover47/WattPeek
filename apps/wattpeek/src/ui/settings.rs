@@ -2,16 +2,19 @@ use super::theme::{LayoutStyle, ThemePalette};
 use super::widgets::{action_pill_button, toggle_switch, ButtonColors};
 use super::WattPeekApp;
 use crate::i18n;
+use battmon_core::{AppConfig, DiagnosticSnapshot, HotkeySpec, ProbeOutcome, UiLanguage, UiTheme};
 #[cfg(target_os = "windows")]
 use battmon_core::{OverlayPosition, TaskbarPosition};
-use battmon_core::{AppConfig, DiagnosticSnapshot, ProbeOutcome, UiLanguage, UiTheme};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Layout, Pos2, RichText, Sense, Stroke, Vec2,
 };
 
 fn format_diagnostic_report(diag: &DiagnosticSnapshot) -> String {
     let mut lines = Vec::new();
-    lines.push(format!("WattPeek Diagnostics (os={})", std::env::consts::OS));
+    lines.push(format!(
+        "WattPeek Diagnostics (os={})",
+        std::env::consts::OS
+    ));
     for p in &diag.providers {
         match &p.error {
             Some(err) => lines.push(format!("provider {} => ERR: {err}", p.name)),
@@ -60,8 +63,7 @@ impl WattPeekApp {
                         .color(pal.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x =
-                        if style.compact_spacing { 4.0 } else { 5.0 };
+                    ui.spacing_mut().item_spacing.x = if style.compact_spacing { 4.0 } else { 5.0 };
                     for option in UiLanguage::ALL.into_iter().rev() {
                         let selected = cfg.language == option;
                         let colors = if selected {
@@ -121,16 +123,9 @@ impl WattPeekApp {
                     .update_config(|c| c.show_sleeping = show_sleeping);
             }
 
-            ui.add_space(2.0);
-
-            let mut tray_pct = cfg.tray_show_percent;
-            if toggle_switch(ui, pal, style, i18n::tray_percent(lang), &mut tray_pct) {
-                self.client
-                    .update_config(|c| c.tray_show_percent = tray_pct);
-            }
-
             #[cfg(target_os = "windows")]
             {
+                ui.add_space(2.0);
                 let mut tb_widget = cfg.taskbar_widget;
                 if toggle_switch(
                     ui,
@@ -139,8 +134,7 @@ impl WattPeekApp {
                     i18n::taskbar_widget_label(lang),
                     &mut tb_widget,
                 ) {
-                    self.client
-                        .update_config(|c| c.taskbar_widget = tb_widget);
+                    self.client.update_config(|c| c.taskbar_widget = tb_widget);
                 }
 
                 if cfg.taskbar_widget {
@@ -222,7 +216,10 @@ impl WattPeekApp {
                 };
                 ui.label(overlay_title);
 
-                for row in [OverlayPosition::PRESETS_TOP, OverlayPosition::PRESETS_BOTTOM] {
+                for row in [
+                    OverlayPosition::PRESETS_TOP,
+                    OverlayPosition::PRESETS_BOTTOM,
+                ] {
                     ui.columns(3, |cols| {
                         for (idx, preset) in row.into_iter().enumerate() {
                             let selected = cfg.mini_position == preset;
@@ -291,6 +288,123 @@ impl WattPeekApp {
 
             ui.add_space(4.0);
             LayoutStyle::draw_divider(ui, pal);
+            ui.add_space(4.0);
+
+            let hotkey_updates_title = if style.use_mono_labels {
+                RichText::new(i18n::settings_hotkey_updates_title(lang))
+                    .size(10.5)
+                    .monospace()
+                    .color(pal.muted)
+            } else {
+                RichText::new(i18n::settings_hotkey_updates_title(lang))
+                    .size(11.5)
+                    .strong()
+                    .color(pal.text)
+            };
+            ui.label(hotkey_updates_title);
+
+            if cfg!(windows) {
+                let mut hotkey_enabled = cfg.hotkey_enabled;
+                if toggle_switch(
+                    ui,
+                    pal,
+                    style,
+                    i18n::global_hotkey_label(lang),
+                    &mut hotkey_enabled,
+                ) {
+                    self.client
+                        .update_config(|c| c.hotkey_enabled = hotkey_enabled);
+                }
+
+                let draft_id = egui::Id::new("wattpeek_hotkey_draft");
+                let input_id = egui::Id::new("wattpeek_hotkey_input");
+                let is_focused = ui.ctx().memory(|m| m.has_focus(input_id));
+
+                let mut draft = ui
+                    .ctx()
+                    .data_mut(|d| d.get_temp::<(String, bool, String)>(draft_id))
+                    .unwrap_or_else(|| (cfg.hotkey.clone(), false, cfg.hotkey.clone()));
+
+                if !is_focused && draft.2 != cfg.hotkey {
+                    draft.0 = cfg.hotkey.clone();
+                    draft.1 = false;
+                    draft.2 = cfg.hotkey.clone();
+                }
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(i18n::shortcut_label(lang))
+                            .size(if style.compact_spacing { 11.5 } else { 12.0 })
+                            .color(pal.text),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut draft.0)
+                                .id(input_id)
+                                .desired_width(136.0),
+                        );
+                        if resp.changed() {
+                            draft.1 = false;
+                        }
+                        let esc_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if resp.lost_focus() && esc_pressed {
+                            draft = (cfg.hotkey.clone(), false, cfg.hotkey.clone());
+                        } else if resp.lost_focus() || (resp.has_focus() && enter_pressed) {
+                            match HotkeySpec::parse(&draft.0) {
+                                Ok(spec) => {
+                                    let canonical = spec.to_string();
+                                    draft.0 = canonical.clone();
+                                    draft.1 = false;
+                                    draft.2 = canonical.clone();
+                                    if canonical != cfg.hotkey {
+                                        self.client.update_config(|c| c.hotkey = canonical);
+                                    }
+                                }
+                                Err(_) => {
+                                    draft.1 = true;
+                                }
+                            }
+                        }
+                    });
+                });
+
+                if draft.1 {
+                    let danger = if pal.is_light {
+                        Color32::from_rgb(225, 29, 72)
+                    } else {
+                        Color32::from_rgb(251, 113, 133)
+                    };
+                    ui.label(
+                        RichText::new(i18n::invalid_shortcut(lang))
+                            .size(10.5)
+                            .color(danger),
+                    );
+                }
+
+                ui.ctx().data_mut(|d| d.insert_temp(draft_id, draft));
+            } else {
+                ui.label(
+                    RichText::new(i18n::hotkey_linux_hint(lang))
+                        .size(10.5)
+                        .color(pal.muted),
+                );
+            }
+
+            let mut check_updates = cfg.check_updates;
+            if toggle_switch(
+                ui,
+                pal,
+                style,
+                i18n::check_updates_daily(lang),
+                &mut check_updates,
+            ) {
+                self.client
+                    .update_config(|c| c.check_updates = check_updates);
+            }
+
+            ui.add_space(4.0);
+            LayoutStyle::draw_divider(ui, pal);
             ui.add_space(2.0);
 
             let mut dev_mode = cfg.dev_mode;
@@ -305,8 +419,7 @@ impl WattPeekApp {
                     ui.add_space(4.0);
                 }
                 style.panel_frame(pal, true).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y =
-                        if style.compact_spacing { 5.0 } else { 7.0 };
+                    ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
                     let mut dev_hdr = RichText::new(i18n::dev_section_header(lang))
                         .size(10.0)
                         .strong()
@@ -404,20 +517,13 @@ impl WattPeekApp {
                                 .add(egui::Slider::new(&mut low_thresh, 5..=50).suffix("%"))
                                 .changed()
                             {
-                                self.client
-                                    .update_config(|c| c.low_threshold = low_thresh);
+                                self.client.update_config(|c| c.low_threshold = low_thresh);
                             }
                         });
                     });
 
                     let mut show_names = cfg.show_device_names;
-                    if toggle_switch(
-                        ui,
-                        pal,
-                        style,
-                        i18n::exp_model_names(lang),
-                        &mut show_names,
-                    ) {
+                    if toggle_switch(ui, pal, style, i18n::exp_model_names(lang), &mut show_names) {
                         self.client
                             .update_config(|c| c.show_device_names = show_names);
                     }
@@ -428,13 +534,7 @@ impl WattPeekApp {
                     }
 
                     let mut show_diag = self.show_diagnostics;
-                    if toggle_switch(
-                        ui,
-                        pal,
-                        style,
-                        i18n::exp_diagnostics(lang),
-                        &mut show_diag,
-                    ) {
+                    if toggle_switch(ui, pal, style, i18n::exp_diagnostics(lang), &mut show_diag) {
                         self.show_diagnostics = show_diag;
                     }
 
@@ -488,14 +588,8 @@ impl WattPeekApp {
                     } else {
                         i18n::diag_copy_report(lang)
                     };
-                    if action_pill_button(
-                        ui,
-                        style,
-                        btn_text,
-                        ButtonColors::neutral(pal),
-                        None,
-                    )
-                    .clicked()
+                    if action_pill_button(ui, style, btn_text, ButtonColors::neutral(pal), None)
+                        .clicked()
                     {
                         ui.ctx().copy_text(format_diagnostic_report(diag));
                         self.diag_copied_until = Some(now + 2.0);
@@ -558,11 +652,7 @@ impl WattPeekApp {
                                 .monospace()
                                 .color(pal.muted),
                         );
-                        ui.label(
-                            RichText::new(&probe.label)
-                                .size(10.0)
-                                .color(pal.text),
-                        );
+                        ui.label(RichText::new(&probe.label).size(10.0).color(pal.text));
                         ui.label(
                             RichText::new(format!("· {}", probe.outcome.label(lang)))
                                 .size(9.5)

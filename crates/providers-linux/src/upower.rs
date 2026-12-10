@@ -173,7 +173,6 @@ impl BatteryProvider for UPowerProvider {
                 id: stable_id,
                 name: category.label_ru().into(),
                 raw_name,
-                alias: None,
                 category,
                 connection: Self::map_connection(&native_path, dev_type),
                 percent: pct,

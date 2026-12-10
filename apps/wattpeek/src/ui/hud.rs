@@ -1,9 +1,9 @@
 use super::icons::{draw_category_icon_scaled, HeaderIcon};
 use super::theme::{level_color, LayoutStyle, ThemePalette};
-use super::widgets::{action_pill_button, header_icon_button, ButtonColors};
+use super::widgets::{action_pill_button, draw_sparkline, header_icon_button, ButtonColors};
 use super::WattPeekApp;
 use crate::i18n;
-use crate::ipc::ClientMsg;
+use crate::ipc::{ClientMsg, UpdateInfo};
 use battmon_core::{AppConfig, ChargingState, DeviceBattery, UiLanguage};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Pos2, Rect, RichText,
@@ -78,7 +78,11 @@ impl WattPeekApp {
                 self.client.update_config(|c| c.demo_mode = !c.demo_mode);
             }
 
-            let icon_count = if cfg!(target_os = "windows") { 4.0 } else { 3.0 };
+            let icon_count = if cfg!(target_os = "windows") {
+                4.0
+            } else {
+                3.0
+            };
             let drag_w =
                 (ui.available_width() - (style.icon_btn_size * icon_count + 20.0)).max(8.0);
             let (_, drag_resp) =
@@ -155,6 +159,7 @@ impl WattPeekApp {
         style: LayoutStyle,
         cfg: &AppConfig,
         devices: &[DeviceBattery],
+        histories: &std::collections::HashMap<String, Vec<(u64, u8)>>,
     ) {
         let lang = cfg.language;
         let visible: Vec<&DeviceBattery> = devices.iter().filter(|d| !d.hidden).collect();
@@ -192,7 +197,7 @@ impl WattPeekApp {
         let scroll_height = (ui.available_height() - 26.0).max(160.0);
         let mut devices_scroll = std::mem::take(&mut self.devices_scroll);
         devices_scroll.show(ui, "devices_scroll", scroll_height, |ui| {
-            self.render_devices_in_layout(ui, pal, cfg, &visible);
+            self.render_devices_in_layout(ui, pal, style, cfg, &visible, histories);
         });
         self.devices_scroll = devices_scroll;
     }
@@ -201,8 +206,10 @@ impl WattPeekApp {
         &mut self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,
+        style: LayoutStyle,
         cfg: &AppConfig,
         visible: &[&DeviceBattery],
+        histories: &std::collections::HashMap<String, Vec<(u64, u8)>>,
     ) {
         let gap = 8.0_f32;
         let col_w = ((ui.available_width() - gap) * 0.5).max(120.0);
@@ -219,6 +226,110 @@ impl WattPeekApp {
                 ui.add_space(gap);
             }
         }
+
+        let expanded_dev = self
+            .expanded_device
+            .as_deref()
+            .and_then(|id| visible.iter().copied().find(|d| d.id == id));
+        if let Some(dev) = expanded_dev {
+            ui.add_space(gap);
+            let history = histories.get(&dev.id).map(Vec::as_slice).unwrap_or(&[]);
+            self.render_sparkline_card(ui, pal, style, cfg, dev, history);
+        }
+    }
+
+    fn render_sparkline_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        style: LayoutStyle,
+        cfg: &AppConfig,
+        dev: &DeviceBattery,
+        history: &[(u64, u8)],
+    ) {
+        let lang = cfg.language;
+        let border_col =
+            Color32::from_rgba_unmultiplied(pal.primary.r(), pal.primary.g(), pal.primary.b(), 150);
+
+        Frame::NONE
+            .fill(pal.card)
+            .stroke(Stroke::new(1.0_f32, border_col))
+            .corner_radius(CornerRadius::same(style.panel_radius))
+            .inner_margin(Margin::symmetric(12, 9))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width().max(120.0));
+                ui.spacing_mut().item_spacing.y = 6.0;
+
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(dev.display_name())
+                                .size(12.0)
+                                .strong()
+                                .color(pal.text),
+                        )
+                        .truncate(),
+                    );
+                    ui.label(
+                        RichText::new(format!("· {}", i18n::discharge_history(lang)))
+                            .size(11.0)
+                            .color(pal.muted),
+                    );
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let close_resp = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new("×").size(14.0).strong().color(pal.muted),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        if close_resp.clicked() {
+                            self.expanded_device = None;
+                        }
+
+                        if let Some(pct) = dev.percent {
+                            let pct_col = level_color(dev.percent, dev.charging, pal.is_light);
+                            ui.label(
+                                RichText::new(format!("{pct}%"))
+                                    .size(11.5)
+                                    .strong()
+                                    .color(pct_col),
+                            );
+                        }
+                    });
+                });
+
+                draw_sparkline(ui, history, pal.primary, pal);
+
+                let (min_p, max_p) = history.iter().fold((100_u8, 0_u8), |(lo, hi), &(_, p)| {
+                    let p = p.min(100);
+                    (lo.min(p), hi.max(p))
+                });
+                let range_str = if min_p == max_p {
+                    format!("{min_p}%")
+                } else {
+                    format!("{min_p}% – {max_p}%")
+                };
+
+                let (footer_left, footer_right) = if history.len() < 2 {
+                    (i18n::collecting_data(lang).to_string(), None)
+                } else if let Some(hours) = dev.estimated_hours_left {
+                    (i18n::approx_hours_left(lang, hours), Some(range_str))
+                } else {
+                    (range_str, None)
+                };
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(footer_left).size(10.5).color(pal.muted));
+                    if let Some(right) = footer_right {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(right).size(10.0).color(pal.muted));
+                        });
+                    }
+                });
+            });
     }
 
     fn render_device_tile(
@@ -270,16 +381,21 @@ impl WattPeekApp {
                 .request_repaint_after(std::time::Duration::from_millis(33));
         }
 
+        let is_expanded = self.expanded_device.as_deref() == Some(dev.id.as_str());
+
         let card_fill = if dev.sleeping {
             Color32::from_rgba_unmultiplied(pal.card.r(), pal.card.g(), pal.card.b(), 180)
         } else {
             pal.card
         };
-        let card_border = if dev.sleeping {
+        let card_border = if is_expanded {
+            Color32::from_rgba_unmultiplied(pal.primary.r(), pal.primary.g(), pal.primary.b(), 200)
+        } else if dev.sleeping {
             Color32::from_rgba_unmultiplied(pal.border.r(), pal.border.g(), pal.border.b(), 120)
         } else {
             pal.border
         };
+        let border_width = if is_expanded { 1.5_f32 } else { 1.0_f32 };
         let icon_color = if dev.sleeping { pal.muted } else { pal.text };
         let pct_color = if dev.sleeping {
             Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150)
@@ -287,161 +403,145 @@ impl WattPeekApp {
             accent
         };
 
-        let resp = Frame::NONE
-            .fill(card_fill)
-            .stroke(Stroke::new(1.0_f32, card_border))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::symmetric(10, 9))
-            .show(ui, |ui| {
-                ui.set_width((width - 20.0).max(96.0));
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.vertical_centered(|ui| {
-                    let ring_size = 74.0_f32;
-                    let (ring_rect, _) =
-                        ui.allocate_exact_size(Vec2::splat(ring_size), Sense::hover());
-                    let c = ring_rect.center();
-                    let radius = 30.0_f32;
-                    let stroke_w = 5.8_f32;
-                    let p = ui.painter_at(ring_rect);
+        let resp = ui
+            .scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt(("device_tile", &dev.id))
+                    .sense(Sense::click()),
+                |ui| {
+                    Frame::NONE
+                        .fill(card_fill)
+                        .stroke(Stroke::new(border_width, card_border))
+                        .corner_radius(CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(10, 9))
+                        .show(ui, |ui| {
+                            ui.set_width((width - 20.0).max(96.0));
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.vertical_centered(|ui| {
+                                let ring_size = 74.0_f32;
+                                let (ring_rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(ring_size), Sense::hover());
+                                let c = ring_rect.center();
+                                let radius = 30.0_f32;
+                                let stroke_w = 5.8_f32;
+                                let p = ui.painter_at(ring_rect);
 
-                    let track_col = if dev.percent.is_some() && !dev.sleeping {
-                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 48)
-                    } else {
-                        pal.bar_track
-                    };
-                    p.circle_stroke(c, radius, Stroke::new(stroke_w, track_col));
-                    if dev.percent.is_some() && frac > 0.005 {
-                        let segs = ((frac * 44.0).ceil() as usize).max(4);
-                        let start_a = -std::f32::consts::FRAC_PI_2;
-                        let sweep = std::f32::consts::TAU * frac;
-                        let pts: Vec<Pos2> = (0..=segs)
-                            .map(|i| {
-                                let a = start_a + sweep * (i as f32 / segs as f32);
-                                Pos2::new(c.x + radius * a.cos(), c.y + radius * a.sin())
-                            })
-                            .collect();
-                        if let Some(&first) = pts.first() {
-                            p.circle_filled(first, stroke_w * 0.5, ring_accent);
-                        }
-                        if let Some(&last) = pts.last() {
-                            p.circle_filled(last, stroke_w * 0.5, ring_accent);
-                        }
-                        p.add(egui::Shape::line(pts, Stroke::new(stroke_w, ring_accent)));
-                    }
+                                let track_col = if dev.percent.is_some() && !dev.sleeping {
+                                    Color32::from_rgba_unmultiplied(
+                                        accent.r(),
+                                        accent.g(),
+                                        accent.b(),
+                                        48,
+                                    )
+                                } else {
+                                    pal.bar_track
+                                };
+                                p.circle_stroke(c, radius, Stroke::new(stroke_w, track_col));
+                                if dev.percent.is_some() && frac > 0.005 {
+                                    let segs = ((frac * 44.0).ceil() as usize).max(4);
+                                    let start_a = -std::f32::consts::FRAC_PI_2;
+                                    let sweep = std::f32::consts::TAU * frac;
+                                    let pts: Vec<Pos2> = (0..=segs)
+                                        .map(|i| {
+                                            let a = start_a + sweep * (i as f32 / segs as f32);
+                                            Pos2::new(
+                                                c.x + radius * a.cos(),
+                                                c.y + radius * a.sin(),
+                                            )
+                                        })
+                                        .collect();
+                                    if let Some(&first) = pts.first() {
+                                        p.circle_filled(first, stroke_w * 0.5, ring_accent);
+                                    }
+                                    if let Some(&last) = pts.last() {
+                                        p.circle_filled(last, stroke_w * 0.5, ring_accent);
+                                    }
+                                    p.add(egui::Shape::line(
+                                        pts,
+                                        Stroke::new(stroke_w, ring_accent),
+                                    ));
+                                }
 
-                    let icon_rect = Rect::from_center_size(c, Vec2::splat(30.0));
-                    draw_category_icon_scaled(
-                        &p,
-                        icon_rect,
-                        dev.category,
-                        icon_color,
-                        pal.card,
-                        1.15_f32,
-                    );
+                                let icon_rect = Rect::from_center_size(c, Vec2::splat(30.0));
+                                draw_category_icon_scaled(
+                                    &p,
+                                    icon_rect,
+                                    dev.category,
+                                    icon_color,
+                                    pal.card,
+                                    1.15_f32,
+                                );
 
-                    ui.add_space(2.0);
-                    let pct_str = match dev.percent {
-                        Some(v) if dev.charging == ChargingState::Charging => format!("{v}% ⚡"),
-                        Some(v) => format!("{v}%"),
-                        None => "--%".to_string(),
-                    };
-                    ui.label(RichText::new(pct_str).size(18.5).strong().color(pct_color));
+                                ui.add_space(2.0);
+                                let pct_str = match dev.percent {
+                                    Some(v) if dev.charging == ChargingState::Charging => {
+                                        format!("{v}% ⚡")
+                                    }
+                                    Some(v) => format!("{v}%"),
+                                    None => "--%".to_string(),
+                                };
+                                ui.label(
+                                    RichText::new(pct_str).size(18.5).strong().color(pct_color),
+                                );
 
-                    self.render_device_name_field(ui, pal, lang, dev, 12.5, true);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(dev.display_name())
+                                            .size(12.5)
+                                            .strong()
+                                            .color(if dev.sleeping { pal.muted } else { pal.text }),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
 
-                    let sub = if dev.sleeping {
-                        let now_epoch = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.as_secs())
-                            .unwrap_or(0);
-                        let elapsed_secs = now_epoch.saturating_sub(dev.updated_at_epoch);
-                        i18n::sleeping_ago(lang, elapsed_secs)
-                    } else if !dev.sub_batteries.is_empty() {
-                        dev.sub_batteries
-                            .iter()
-                            .take(2)
-                            .map(|s| format!("{} {}%", s.label, s.percent))
-                            .collect::<Vec<_>>()
-                            .join(" · ")
-                    } else {
-                        i18n::connection_label(dev.connection, lang).to_string()
-                    };
-                    ui.label(RichText::new(sub).size(10.5).color(pal.muted));
-                });
-            })
+                                let sub = if dev.sleeping {
+                                    let now_epoch = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_secs())
+                                        .unwrap_or(0);
+                                    let elapsed_secs =
+                                        now_epoch.saturating_sub(dev.updated_at_epoch);
+                                    i18n::sleeping_ago(lang, elapsed_secs)
+                                } else if !dev.sub_batteries.is_empty() {
+                                    dev.sub_batteries
+                                        .iter()
+                                        .take(2)
+                                        .map(|s| format!("{} {}%", s.label, s.percent))
+                                        .collect::<Vec<_>>()
+                                        .join(" · ")
+                                } else {
+                                    i18n::connection_label(dev.connection, lang).to_string()
+                                };
+                                ui.label(RichText::new(sub).size(10.5).color(pal.muted));
+                            });
+                        });
+                },
+            )
             .response;
+
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            if is_expanded {
+                self.expanded_device = None;
+            } else {
+                self.expanded_device = Some(dev.id.clone());
+            }
+        }
 
         self.attach_device_context_menu(&resp, cfg, dev);
     }
 
-    fn render_device_name_field(
-        &mut self,
-        ui: &mut egui::Ui,
-        pal: &ThemePalette,
-        lang: UiLanguage,
-        dev: &DeviceBattery,
-        font_size: f32,
-        strong: bool,
-    ) {
-        let is_editing = self.editing_id.as_deref() == Some(dev.id.as_str());
-        if is_editing {
-            let resp = ui.text_edit_singleline(&mut self.editing_buf);
-            if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                let dev_id = dev.id.clone();
-                let new_alias = self.editing_buf.trim().to_string();
-                self.editing_id = None;
-                self.client.update_config(|c| {
-                    if new_alias.is_empty() {
-                        c.aliases.remove(&dev_id);
-                    } else {
-                        c.aliases.insert(dev_id, new_alias);
-                    }
-                });
-            }
-        } else {
-            let mut rt = RichText::new(dev.display_name())
-                .size(font_size)
-                .color(if dev.sleeping { pal.muted } else { pal.text });
-            if strong {
-                rt = rt.strong();
-            }
-            let name_resp = ui
-                .add(egui::Label::new(rt).truncate().sense(Sense::click()))
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(i18n::click_to_rename(lang));
-            if name_resp.clicked() {
-                self.editing_id = Some(dev.id.clone());
-                self.editing_buf = dev.display_name().to_string();
-            }
-        }
-    }
-
     fn attach_device_context_menu(
-        &mut self,
+        &self,
         resp: &egui::Response,
         cfg: &AppConfig,
         dev: &DeviceBattery,
     ) {
         let lang = cfg.language;
         resp.context_menu(|ui| {
-            let is_tray_pinned = cfg.tray_device_id.as_deref() == Some(dev.id.as_str());
-            let pin_label = if is_tray_pinned {
-                i18n::ctx_auto_tray(lang)
-            } else {
-                i18n::ctx_show_in_tray(lang)
-            };
-            if ui.button(pin_label).clicked() {
-                let id = dev.id.clone();
-                self.client.update_config(|c| {
-                    c.tray_device_id = if is_tray_pinned { None } else { Some(id) };
-                });
-                ui.close_menu();
-            }
-            if ui.button(i18n::ctx_rename(lang)).clicked() {
-                self.editing_id = Some(dev.id.clone());
-                self.editing_buf = dev.display_name().to_string();
-                ui.close_menu();
-            }
             if ui.button(i18n::ctx_hide_device(lang)).clicked() {
                 let id = dev.id.clone();
                 self.client.update_config(|c| {
@@ -459,6 +559,7 @@ impl WattPeekApp {
         style: LayoutStyle,
         cfg: &AppConfig,
         devices: &[DeviceBattery],
+        update: Option<&UpdateInfo>,
     ) {
         let lang = cfg.language;
         let count = devices.iter().filter(|d| !d.hidden).count();
@@ -479,6 +580,27 @@ impl WattPeekApp {
                     ver_rt = ver_rt.monospace();
                 }
                 ui.label(ver_rt);
+
+                if let Some(update) = update {
+                    let mut upd_rt = RichText::new(format!("⬆ {}", update.version))
+                        .size(10.0)
+                        .color(pal.primary_hover);
+                    if style.use_mono_labels {
+                        upd_rt = upd_rt.monospace();
+                    }
+                    let hover = format!(
+                        "{}\n{}",
+                        i18n::update_available(lang, &update.version),
+                        update.url
+                    );
+                    let resp = ui
+                        .add(egui::Label::new(upd_rt).truncate().sense(Sense::click()))
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(hover);
+                    if resp.clicked() {
+                        open_url(&update.url);
+                    }
+                }
             });
         });
     }
@@ -546,6 +668,7 @@ impl WattPeekApp {
                                         ButtonColors::primary(pal),
                                         Some(w),
                                     )
+                                    .on_hover_text(i18n::esc_hide_to_tray(lang))
                                     .clicked()
                                     {
                                         self.show_close_modal = false;
@@ -576,5 +699,23 @@ impl WattPeekApp {
                         });
                 });
             });
+    }
+}
+
+fn open_url(url: &str) {
+    if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 }

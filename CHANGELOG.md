@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-10
+
+### Added
+- **Global hotkey (`Ctrl+Shift+B`), `--toggle` CLI flag & `Esc` to hide** — configurable Windows system-wide hotkey (`Ctrl+Shift+B`, editable in Settings) plus the cross-platform `wattpeek --toggle` CLI flag to toggle the HUD open/hidden (convenient for binding custom system shortcuts on Linux/Wayland/GNOME), and `Esc` to dismiss modals/settings or hide the HUD to the tray.
+- **Discharge sparkline & runtime forecast** — click any device tile to expand a session discharge sparkline with an estimated remaining runtime forecast (including synthetic history in Demo Mode).
+- **Automatic GitHub update check** — quietly checks GitHub Releases once a day in the background and shows a clickable update badge in the HUD footer (can be toggled in Settings).
+- **Linux packaging & HID polish** — added LAMZU Aurora (`0x373E`) to `linux/60-wattpeek-hid.rules`, added `udevadm trigger` to `.deb` `postinst`, fixed portable `linux/start.sh` to detect the bundled `./wattpeek` binary, added Linux `usage_page == 0` fallback for Razer Barracuda X, and cleaned up the Linux tray menu & settings.
+
+### Removed
+- **Device renaming** — removed custom device aliases (inline rename and context-menu entry); devices always show their detected name.
+- **Battery % tray badge & pin-to-tray** — removed the legacy single-device tray percentage badge (`tray_show_percent`) and tile "Show in tray" pin action (superseded by the Windows Taskbar Widget and Linux StatusNotifier panel label).
+
 ## [v0.1.9] - 2026-12-07
 
 ### Added
@@ -98,7 +110,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HUD with 5 layouts, 10 color themes, system tray integration, background daemon, and `--tray` / `--diag` CLI flags.
 - Top-level launchers (`windows/WattPeek.bat`, `linux/start.sh`) and GitHub Actions release packaging (`.exe`, `.deb`, `.tar.gz`).
 
-[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.1.8-beta...HEAD
+[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.2.0...HEAD
+[v0.2.0]: https://github.com/BeerLover47/WattPeek/compare/v0.1.9...v0.2.0
+[v0.1.9]: https://github.com/BeerLover47/WattPeek/compare/v0.1.8-beta...v0.1.9
 [v0.1.8-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.7-beta...v0.1.8-beta
 [v0.1.7-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.5-beta...v0.1.7-beta
 [v0.1.5-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.4-beta...v0.1.5-beta

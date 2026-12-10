@@ -52,7 +52,10 @@
 - **Windows Taskbar Widget** — native transparent widget next to the system tray (`Left` / `Near tray` / `Custom` + direct mouse drag), auto-adapts to dark/light taskbar and hides in fullscreen games.
 - **Click-Through Gaming Overlay (Windows)** — semi-transparent always-on-top strip that passes mouse clicks straight through; 6 screen anchor presets (`↖ ↑ ↗` / `↙ ↓ ↘`) + manual drag.
 - **2×2 Ring Tiles HUD** — bold circular progress rings, smooth fill & charging pulse animations, fits up to 6 devices without scrolling (smooth scroll for 7+), and 10 color themes in Developer Mode.
+- **Discharge Sparkline & Runtime Forecast** — click any device tile to expand a session discharge sparkline with an estimated remaining runtime forecast (including synthetic history in Demo Mode).
 - **Sleeping Devices (`Last Seen`) & Smart Alerts** — remembers sleeping peripherals for 24h (`Sleeping · 12m ago`), silent low-battery alerts, and one-shot "Charged to 100%" notifications.
+- **Global Hotkey (`Ctrl+Shift+B`), `--toggle` & `Esc` to Hide** — configurable Windows system-wide hotkey (`Ctrl+Shift+B`, editable in **Settings**) and `wattpeek --toggle` for binding custom system shortcuts on Linux/Wayland/GNOME, plus `Esc` to dismiss modals/settings or hide the HUD to the tray.
+- **Automatic Update Check** — quietly checks GitHub Releases once a day in the background and shows a clickable update badge in the HUD footer (can be toggled in **Settings**).
 - **Cross-Platform & Bilingual** — Windows 10/11 and Ubuntu/Debian Linux, with instant English / Русский switching in **Settings**.
 
 ---
@@ -142,11 +145,12 @@ cp apps/wattpeek/assets/icon.png ~/.local/share/icons/hicolor/256x256/apps/wattp
 cp linux/wattpeek.desktop ~/.local/share/applications/wattpeek.desktop
 ```
 
-### CLI Flags (`--tray`, `--diag`) &amp; Diagnostics
+### CLI Flags (`--tray`, `--toggle`, `--diag`) &amp; Diagnostics
 
 Both `windows/WattPeek.bat` and `linux/start.sh` forward command-line arguments directly to the binary:
 
 - `--tray` — silent startup straight into the system tray (used by autostart)
+- `--toggle` — toggles the HUD window open/hidden (handy for custom keyboard shortcuts on Ubuntu/Wayland/GNOME)
 - `--diag` — one-shot device poll printing JSON diagnostics (`VID/PID`, `UsagePage`, provider status) to the terminal
 
 If your 2.4 GHz dongle or gamepad is not yet supported, open **Developer Mode → Device Diagnostics (Exp.)** in the app or run `wattpeek --diag` to inspect `VID/PID` details and copy a diagnostic report.

@@ -166,7 +166,9 @@ pub(super) fn action_pill_button(
     } else {
         egui::FontId::proportional(font_size)
     };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, colors.fg);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, colors.fg);
     let pad = if style.compact_spacing { 16.0 } else { 22.0 };
     let w = width.unwrap_or(galley.size().x + pad);
     let h = style.btn_height;
@@ -261,10 +263,8 @@ pub(super) fn toggle_switch(
                 } else {
                     rect.left() + 3.0
                 };
-                let k_rect = Rect::from_min_size(
-                    Pos2::new(kx, rect.top() + 3.0),
-                    Vec2::splat(k_size),
-                );
+                let k_rect =
+                    Rect::from_min_size(Pos2::new(kx, rect.top() + 3.0), Vec2::splat(k_size));
                 p.rect_filled(k_rect, CornerRadius::same(1), Color32::WHITE);
             } else {
                 let r = (rect.height() - 6.0) * 0.5;
@@ -275,8 +275,186 @@ pub(super) fn toggle_switch(
                 };
                 p.circle_filled(Pos2::new(knob_x, rect.center().y), r, Color32::WHITE);
             }
-            resp.on_hover_cursor(CursorIcon::PointingHand);
+            if ui.is_enabled() {
+                resp.on_hover_cursor(CursorIcon::PointingHand);
+            }
         });
     });
     changed
+}
+
+pub(crate) fn sparkline_points(history: &[(u64, u8)], rect: egui::Rect) -> Vec<egui::Pos2> {
+    if history.is_empty() {
+        return Vec::new();
+    }
+
+    let mut min_ts = u64::MAX;
+    let mut max_ts = u64::MIN;
+    for &(ts, _) in history {
+        if ts < min_ts {
+            min_ts = ts;
+        }
+        if ts > max_ts {
+            max_ts = ts;
+        }
+    }
+
+    let single_x = history.len() == 1 || max_ts == min_ts;
+    let ts_span = (max_ts - min_ts) as f64;
+    let height = rect.height();
+
+    history
+        .iter()
+        .map(|&(ts, pct)| {
+            let x = if single_x {
+                rect.center().x
+            } else {
+                let t = ((ts - min_ts) as f64 / ts_span) as f32;
+                rect.left() + t * rect.width()
+            };
+            let clamped = pct.min(100) as f32;
+            let y = rect.bottom() - (clamped / 100.0) * height;
+            Pos2::new(x, y)
+        })
+        .collect()
+}
+
+pub(super) fn draw_sparkline(
+    ui: &mut egui::Ui,
+    history: &[(u64, u8)],
+    accent: Color32,
+    pal: &ThemePalette,
+) {
+    let width = ui.available_width().max(60.0);
+    let height = 40.0_f32;
+    let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let plot_rect = outer_rect.shrink2(Vec2::new(2.0, 3.0));
+    let p = ui.painter_at(outer_rect);
+
+    let grid_color = Color32::from_rgba_unmultiplied(
+        pal.border.r(),
+        pal.border.g(),
+        pal.border.b(),
+        if pal.is_light { 150 } else { 110 },
+    );
+    let grid_stroke = Stroke::new(1.0_f32, grid_color);
+    for y in [plot_rect.top(), plot_rect.center().y, plot_rect.bottom()] {
+        p.line_segment(
+            [
+                Pos2::new(plot_rect.left(), y),
+                Pos2::new(plot_rect.right(), y),
+            ],
+            grid_stroke,
+        );
+    }
+
+    let points = sparkline_points(history, plot_rect);
+    match points.len() {
+        0 => {}
+        1 => {
+            p.circle_filled(points[0], 3.0_f32, accent);
+        }
+        _ => {
+            let last = *points.last().unwrap();
+            p.add(egui::Shape::line(points, Stroke::new(2.0_f32, accent)));
+            p.circle_filled(last, 2.5_f32, accent);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sparkline_points;
+    use eframe::egui::{Pos2, Rect};
+
+    fn test_rect() -> Rect {
+        Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(110.0, 60.0))
+    }
+
+    #[test]
+    fn sparkline_points_empty() {
+        let pts = sparkline_points(&[], test_rect());
+        assert!(pts.is_empty());
+    }
+
+    #[test]
+    fn sparkline_points_single_centered() {
+        let rect = test_rect();
+        for (pct, expected_y) in [
+            (0_u8, rect.bottom()),
+            (50_u8, rect.center().y),
+            (100_u8, rect.top()),
+        ] {
+            let pts = sparkline_points(&[(1_700_000_000, pct)], rect);
+            assert_eq!(pts.len(), 1);
+            assert!((pts[0].x - rect.center().x).abs() < 1e-4);
+            assert!((pts[0].y - expected_y).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn sparkline_points_multiple_with_timestamps_and_levels() {
+        let rect = test_rect();
+        let pts = sparkline_points(&[(100, 100), (150, 50), (200, 0)], rect);
+        assert_eq!(pts.len(), 3);
+        assert!((pts[0].x - rect.left()).abs() < 1e-4);
+        assert!((pts[0].y - rect.top()).abs() < 1e-4);
+        assert!((pts[1].x - rect.center().x).abs() < 1e-4);
+        assert!((pts[1].y - rect.center().y).abs() < 1e-4);
+        assert!((pts[2].x - rect.right()).abs() < 1e-4);
+        assert!((pts[2].y - rect.bottom()).abs() < 1e-4);
+
+        let non_uniform = sparkline_points(&[(100, 75), (125, 25), (200, 0)], rect);
+        assert!((non_uniform[1].x - (rect.left() + 0.25 * rect.width())).abs() < 1e-4);
+        assert!((non_uniform[1].y - (rect.bottom() - 0.25 * rect.height())).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sparkline_points_equal_timestamps_centered() {
+        let rect = test_rect();
+        let pts = sparkline_points(&[(500, 0), (500, 100)], rect);
+        assert_eq!(pts.len(), 2);
+        assert!((pts[0].x - rect.center().x).abs() < 1e-4);
+        assert!((pts[0].y - rect.bottom()).abs() < 1e-4);
+        assert!((pts[1].x - rect.center().x).abs() < 1e-4);
+        assert!((pts[1].y - rect.top()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sparkline_points_percent_over_100_clamped() {
+        let rect = test_rect();
+        let pts = sparkline_points(&[(10, 150), (20, 255)], rect);
+        assert_eq!(pts.len(), 2);
+        assert!((pts[0].y - rect.top()).abs() < 1e-4);
+        assert!((pts[1].y - rect.top()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sparkline_points_unsorted_and_duplicate_timestamps_are_safe() {
+        let rect = test_rect();
+
+        // Unsorted timestamps: min=100, max=300, must not underflow and stays in bounds.
+        let unsorted = sparkline_points(&[(300, 20), (100, 100), (200, 50)], rect);
+        assert_eq!(unsorted.len(), 3);
+        assert!((unsorted[0].x - rect.right()).abs() < 1e-4);
+        assert!((unsorted[1].x - rect.left()).abs() < 1e-4);
+        assert!((unsorted[1].y - rect.top()).abs() < 1e-4);
+        assert!((unsorted[2].x - rect.center().x).abs() < 1e-4);
+        assert!((unsorted[2].y - rect.center().y).abs() < 1e-4);
+        for pt in &unsorted {
+            assert!(pt.x.is_finite() && pt.y.is_finite());
+            assert!(pt.x >= rect.left() - 1e-4 && pt.x <= rect.right() + 1e-4);
+            assert!(pt.y >= rect.top() - 1e-4 && pt.y <= rect.bottom() + 1e-4);
+        }
+
+        // Duplicate timestamps mixed with distinct timestamps.
+        let dups = sparkline_points(&[(100, 80), (100, 60), (200, 40), (200, 20)], rect);
+        assert_eq!(dups.len(), 4);
+        assert!((dups[0].x - rect.left()).abs() < 1e-4);
+        assert!((dups[1].x - rect.left()).abs() < 1e-4);
+        assert!((dups[2].x - rect.right()).abs() < 1e-4);
+        assert!((dups[3].x - rect.right()).abs() < 1e-4);
+        assert!(dups[1].y > dups[0].y);
+        assert!(dups[3].y > dups[2].y);
+    }
 }

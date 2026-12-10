@@ -47,10 +47,7 @@ pub fn slice_razer_feature_response(buf: &[u8]) -> Option<&[u8]> {
 }
 
 /// Parses a Razer `0x07 0x80` battery response, verifying `status == 0x02` and scaling `0..=255` -> `0..=100%`.
-pub fn parse_razer_battery_report(
-    report: &[u8],
-    expected_tx_id: u8,
-) -> Option<u8> {
+pub fn parse_razer_battery_report(report: &[u8], expected_tx_id: u8) -> Option<u8> {
     if report.len() < RAZER_REPORT_LEN
         || report[0] != RAZER_STATUS_SUCCESS
         || report[1] != expected_tx_id
@@ -64,10 +61,7 @@ pub fn parse_razer_battery_report(
 }
 
 /// Parses a Razer `0x07 0x84` charging status response, verifying `status == 0x02`.
-pub fn parse_razer_charging_report(
-    report: &[u8],
-    expected_tx_id: u8,
-) -> Option<ChargingState> {
+pub fn parse_razer_charging_report(report: &[u8], expected_tx_id: u8) -> Option<ChargingState> {
     if report.len() < RAZER_REPORT_LEN
         || report[0] != RAZER_STATUS_SUCCESS
         || report[1] != expected_tx_id
@@ -121,7 +115,8 @@ pub fn has_90_byte_feature_report(desc: &[u8]) -> bool {
             .iter()
             .take(4)
             .enumerate()
-            .fold(0u32, |acc, (idx, &b)| acc | ((b as u32) << (8 * idx))) as usize;
+            .fold(0u32, |acc, (idx, &b)| acc | ((b as u32) << (8 * idx)))
+            as usize;
 
         match item_type {
             0 if tag == 0x0B && report_id == 0 => {
@@ -152,7 +147,7 @@ pub fn has_90_byte_feature_report(desc: &[u8]) -> bool {
 pub fn is_razer_barracuda_x_2021_interface(vid: u16, pid: u16, usage_page: u16) -> bool {
     vid == RAZER_VENDOR_ID
         && pid == RAZER_PID_BARRACUDA_X_2021
-        && matches!(usage_page, 0xFF00 | 0xFFC0)
+        && (matches!(usage_page, 0xFF00 | 0xFFC0) || (cfg!(target_os = "linux") && usage_page == 0))
 }
 
 fn exchange_razer_command(
@@ -212,11 +207,7 @@ fn format_feature_probe(label: &str, res: Result<usize, hidapi::HidError>, buf: 
 
 /// Safe read-only probe for Razer Barracuda X (2021, `1532:0536`, Avnera chipset).
 /// Never sends destructive/mode-switching writes.
-fn poll_barracuda_x_2021(
-    dev: &HidDevice,
-    info: &DeviceInfo,
-    now: u64,
-) -> VendorPollStatus {
+fn poll_barracuda_x_2021(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPollStatus {
     // 1. Safe read-only GET_FEATURE probes on Report IDs 0xFF and 0x00.
     let mut rx_ff = [0u8; 65];
     rx_ff[0] = 0xFF;
@@ -248,21 +239,15 @@ fn poll_barracuda_x_2021(
         let Some(percent) = parse_razer_battery_report(&bat_resp, tx_id) else {
             continue;
         };
-        let charging = exchange_razer_command(
-            dev,
-            tx_id,
-            RAZER_CMD_CLASS_POWER,
-            RAZER_CMD_GET_CHARGING,
-        )
-        .ok()
-        .flatten()
-        .and_then(|resp| parse_razer_charging_report(&resp, tx_id))
-        .unwrap_or(ChargingState::Unknown);
+        let charging =
+            exchange_razer_command(dev, tx_id, RAZER_CMD_CLASS_POWER, RAZER_CMD_GET_CHARGING)
+                .ok()
+                .flatten()
+                .and_then(|resp| parse_razer_charging_report(&resp, tx_id))
+                .unwrap_or(ChargingState::Unknown);
 
         if bat_resp[9] == 0 && charging != ChargingState::Charging {
-            return VendorPollStatus::Sleeping(
-                "Razer Barracuda X asleep or powered off".into(),
-            );
+            return VendorPollStatus::Sleeping("Razer Barracuda X asleep or powered off".into());
         }
 
         let serial = crate::device_serial_or_vid_pid(info);
@@ -293,11 +278,7 @@ fn poll_barracuda_x_2021(
 }
 
 /// Polls a Razer (`VID 0x1532`) HID interface supporting the 90-byte Feature Report `0x00` protocol.
-pub fn poll_razer_with_status(
-    dev: &HidDevice,
-    info: &DeviceInfo,
-    now: u64,
-) -> VendorPollStatus {
+pub fn poll_razer_with_status(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPollStatus {
     if info.vendor_id() != RAZER_VENDOR_ID {
         return VendorPollStatus::NotApplicable;
     }
@@ -328,9 +309,7 @@ pub fn poll_razer_with_status(
 
         // Razer dongles often reply with 0% and not charging when peripheral is asleep.
         if bat_resp[9] == 0 && charging != ChargingState::Charging {
-            return VendorPollStatus::Sleeping(
-                "Razer peripheral asleep or powered off".into(),
-            );
+            return VendorPollStatus::Sleeping("Razer peripheral asleep or powered off".into());
         }
 
         let raw_name = crate::clean_product_name(info);
@@ -425,18 +404,16 @@ mod tests {
     fn detects_90_byte_feature_report_in_descriptor() {
         let desc: &[u8] = &[
             0x06, 0x00, 0xFF, // Usage Page (0xFF00)
-            0x09, 0x01,       // Usage (1)
-            0x75, 0x08,       // Report Size (8)
-            0x95, 0x5A,       // Report Count (90)
-            0xB1, 0x02,       // Feature (Data, Var, Abs)
+            0x09, 0x01, // Usage (1)
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x5A, // Report Count (90)
+            0xB1, 0x02, // Feature (Data, Var, Abs)
         ];
         assert!(has_90_byte_feature_report(desc));
 
         let non_razer: &[u8] = &[
             0x05, 0x01, // Generic Desktop
-            0x75, 0x08,
-            0x95, 0x08,
-            0x81, 0x02, // Input
+            0x75, 0x08, 0x95, 0x08, 0x81, 0x02, // Input
         ];
         assert!(!has_90_byte_feature_report(non_razer));
     }

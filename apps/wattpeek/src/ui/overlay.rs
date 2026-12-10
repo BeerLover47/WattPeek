@@ -21,12 +21,7 @@ extern "system" {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn apply_win32_window_mode(
-    topmost: bool,
-    click_through: bool,
-    focus: bool,
-    alpha: u8,
-) {
+pub(super) fn apply_win32_window_mode(topmost: bool, click_through: bool, focus: bool, alpha: u8) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetWindowLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes,
         SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
@@ -244,8 +239,10 @@ impl WattPeekApp {
             .unwrap_or(Vec2::new(1920.0, 1080.0));
         let safe_pos = match self.saved_hud_pos {
             Some(pos) => Pos2::new(
-                pos.x.clamp(20.0, (mon.x - crate::HUD_WIDTH - 20.0).max(20.0)),
-                pos.y.clamp(20.0, (mon.y - crate::HUD_HEIGHT - 60.0).max(20.0)),
+                pos.x
+                    .clamp(20.0, (mon.x - crate::HUD_WIDTH - 20.0).max(20.0)),
+                pos.y
+                    .clamp(20.0, (mon.y - crate::HUD_HEIGHT - 60.0).max(20.0)),
             ),
             None => Pos2::new(
                 ((mon.x - crate::HUD_WIDTH) * 0.5).max(20.0),
@@ -361,11 +358,8 @@ impl WattPeekApp {
 
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             if self.mini_repositioning {
-                let drag_resp = ui.interact(
-                    ui.max_rect(),
-                    egui::Id::new("mini_bar_drag"),
-                    Sense::drag(),
-                );
+                let drag_resp =
+                    ui.interact(ui.max_rect(), egui::Id::new("mini_bar_drag"), Sense::drag());
                 if drag_resp.drag_started() {
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
@@ -424,12 +418,7 @@ impl WattPeekApp {
                                 Some(v) => format!("{v}%"),
                                 None => "--%".to_string(),
                             };
-                            ui.label(
-                                RichText::new(pct_text)
-                                    .size(12.5)
-                                    .strong()
-                                    .color(accent),
-                            );
+                            ui.label(RichText::new(pct_text).size(12.5).strong().color(accent));
                         });
                     }
                     if extra > 0 {

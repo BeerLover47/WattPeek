@@ -102,7 +102,6 @@ impl ksni::Tray for WattPeekTray {
         let demo_active = snap.config.demo_mode;
         let hud_open = self.backend.is_hud_open();
         let main_hud_open = hud_open && !snap.config.mini_mode;
-        let overlay_open = hud_open && snap.config.mini_mode;
 
         let mut items: Vec<MenuItem<Self>> = Vec::new();
         let visible_devs: Vec<&DeviceBattery> = snap
@@ -148,20 +147,6 @@ impl ksni::Tray for WattPeekTray {
                 },
                 activate: Box::new(|this: &mut Self| {
                     this.backend.toggle_hud();
-                }),
-                ..Default::default()
-            }
-            .into(),
-        );
-        items.push(
-            StandardItem {
-                label: if overlay_open {
-                    i18n::tray_hide_overlay(lang).into()
-                } else {
-                    i18n::tray_show_overlay(lang).into()
-                },
-                activate: Box::new(|this: &mut Self| {
-                    this.backend.toggle_overlay();
                 }),
                 ..Default::default()
             }

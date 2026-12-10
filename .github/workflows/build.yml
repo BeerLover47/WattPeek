@@ -94,6 +94,7 @@ jobs:
           #!/bin/sh
           set -e
           udevadm control --reload-rules >/dev/null 2>&1 || true
+          udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || true
           update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
           gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
           EOF

@@ -250,7 +250,12 @@ mod platform {
 
     impl Canvas<'_> {
         fn blend(&mut self, x: i32, y: i32, fg: [u8; 3], cov: f32) {
-            if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height || cov <= 0.001 {
+            if x < 0
+                || y < 0
+                || x as usize >= self.width
+                || y as usize >= self.height
+                || cov <= 0.001
+            {
                 return;
             }
             let sa = (cov.clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -298,9 +303,8 @@ mod platform {
 
     /// Evaluates anti-aliased coverage [0..1] for a device category glyph at normalized 24x24 coordinates.
     pub(super) fn eval_category_glyph(cat: DeviceCategory, px: f32, py: f32, aa: f32) -> f32 {
-        let stroke = |d: f32, half_w: f32| -> f32 {
-            ((half_w + aa * 0.5 - d) / aa).clamp(0.0, 1.0)
-        };
+        let stroke =
+            |d: f32, half_w: f32| -> f32 { ((half_w + aa * 0.5 - d) / aa).clamp(0.0, 1.0) };
         let fill = |d: f32| -> f32 { ((aa * 0.5 - d) / aa).clamp(0.0, 1.0) };
 
         let mut cov = 0.0_f32;
@@ -1013,15 +1017,22 @@ mod tests {
         collect_widget_items, compute_widget_x, custom_x_bounds, eval_category_glyph,
         format_item_percent, x_to_custom_ratio, TaskbarGeometry,
     };
-    use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, TaskbarPosition};
+    use battmon_core::{
+        ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, TaskbarPosition,
+    };
     use windows_sys::Win32::Foundation::RECT;
 
-    fn make_dev(id: &str, cat: DeviceCategory, pct: Option<u8>, hidden: bool, sleeping: bool) -> DeviceBattery {
+    fn make_dev(
+        id: &str,
+        cat: DeviceCategory,
+        pct: Option<u8>,
+        hidden: bool,
+        sleeping: bool,
+    ) -> DeviceBattery {
         DeviceBattery {
             id: id.into(),
             name: id.into(),
             raw_name: None,
-            alias: None,
             category: cat,
             connection: ConnectionKind::UsbDongle,
             percent: pct,
@@ -1076,7 +1087,12 @@ mod tests {
             let mut max_cov = 0.0_f32;
             for y in 0..24 {
                 for x in 0..24 {
-                    max_cov = max_cov.max(eval_category_glyph(cat, x as f32 + 0.5, y as f32 + 0.5, 1.0));
+                    max_cov = max_cov.max(eval_category_glyph(
+                        cat,
+                        x as f32 + 0.5,
+                        y as f32 + 0.5,
+                        1.0,
+                    ));
                 }
             }
             assert!(max_cov > 0.8, "glyph {cat:?} should have visible strokes");
@@ -1101,14 +1117,26 @@ mod tests {
             dpi: 96,
         };
         let w = 120;
-        assert_eq!(compute_widget_x(&geom, w, TaskbarPosition::NearTray, None), 1494);
+        assert_eq!(
+            compute_widget_x(&geom, w, TaskbarPosition::NearTray, None),
+            1494
+        );
         assert_eq!(compute_widget_x(&geom, w, TaskbarPosition::Left, None), 12);
 
         let (min_x, max_x) = custom_x_bounds(&geom.tray_rect, w, 1.0);
         assert_eq!((min_x, max_x), (8, 1792));
-        assert_eq!(compute_widget_x(&geom, w, TaskbarPosition::Custom, Some(0.0)), min_x);
-        assert_eq!(compute_widget_x(&geom, w, TaskbarPosition::Custom, Some(1.0)), max_x);
-        assert_eq!(compute_widget_x(&geom, w, TaskbarPosition::Custom, Some(0.5)), 900);
+        assert_eq!(
+            compute_widget_x(&geom, w, TaskbarPosition::Custom, Some(0.0)),
+            min_x
+        );
+        assert_eq!(
+            compute_widget_x(&geom, w, TaskbarPosition::Custom, Some(1.0)),
+            max_x
+        );
+        assert_eq!(
+            compute_widget_x(&geom, w, TaskbarPosition::Custom, Some(0.5)),
+            900
+        );
 
         let ratio = x_to_custom_ratio(900, min_x, max_x);
         assert!((ratio - 0.5).abs() < 1e-4);

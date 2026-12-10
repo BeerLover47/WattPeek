@@ -27,34 +27,113 @@ pub struct SteelSeriesModel {
 
 const STEELSERIES_MODELS: &[SteelSeriesModel] = &[
     // Arctis Nova 5 / 5X / 5P
-    SteelSeriesModel { pid: 0x2232, name: "SteelSeries Arctis Nova 5", protocol: SteelSeriesProtocol::Nova5 },
-    SteelSeriesModel { pid: 0x2253, name: "SteelSeries Arctis Nova 5X", protocol: SteelSeriesProtocol::Nova5 },
-    SteelSeriesModel { pid: 0x2236, name: "SteelSeries Arctis Nova 5P", protocol: SteelSeriesProtocol::Nova5 },
-    SteelSeriesModel { pid: 0x2255, name: "SteelSeries Arctis Nova 5X", protocol: SteelSeriesProtocol::Nova5 },
+    SteelSeriesModel {
+        pid: 0x2232,
+        name: "SteelSeries Arctis Nova 5",
+        protocol: SteelSeriesProtocol::Nova5,
+    },
+    SteelSeriesModel {
+        pid: 0x2253,
+        name: "SteelSeries Arctis Nova 5X",
+        protocol: SteelSeriesProtocol::Nova5,
+    },
+    SteelSeriesModel {
+        pid: 0x2236,
+        name: "SteelSeries Arctis Nova 5P",
+        protocol: SteelSeriesProtocol::Nova5,
+    },
+    SteelSeriesModel {
+        pid: 0x2255,
+        name: "SteelSeries Arctis Nova 5X",
+        protocol: SteelSeriesProtocol::Nova5,
+    },
     // Arctis Nova 7 / 7X / 7P
-    SteelSeriesModel { pid: 0x2202, name: "SteelSeries Arctis Nova 7", protocol: SteelSeriesProtocol::Nova7 },
-    SteelSeriesModel { pid: 0x2206, name: "SteelSeries Arctis Nova 7X", protocol: SteelSeriesProtocol::Nova7 },
-    SteelSeriesModel { pid: 0x220A, name: "SteelSeries Arctis Nova 7P", protocol: SteelSeriesProtocol::Nova7 },
-    SteelSeriesModel { pid: 0x220E, name: "SteelSeries Arctis Nova 7", protocol: SteelSeriesProtocol::Nova7 },
-    SteelSeriesModel { pid: 0x2258, name: "SteelSeries Arctis Nova 7", protocol: SteelSeriesProtocol::Nova7 },
+    SteelSeriesModel {
+        pid: 0x2202,
+        name: "SteelSeries Arctis Nova 7",
+        protocol: SteelSeriesProtocol::Nova7,
+    },
+    SteelSeriesModel {
+        pid: 0x2206,
+        name: "SteelSeries Arctis Nova 7X",
+        protocol: SteelSeriesProtocol::Nova7,
+    },
+    SteelSeriesModel {
+        pid: 0x220A,
+        name: "SteelSeries Arctis Nova 7P",
+        protocol: SteelSeriesProtocol::Nova7,
+    },
+    SteelSeriesModel {
+        pid: 0x220E,
+        name: "SteelSeries Arctis Nova 7",
+        protocol: SteelSeriesProtocol::Nova7,
+    },
+    SteelSeriesModel {
+        pid: 0x2258,
+        name: "SteelSeries Arctis Nova 7",
+        protocol: SteelSeriesProtocol::Nova7,
+    },
     // Arctis Nova Pro Wireless
-    SteelSeriesModel { pid: 0x12E0, name: "SteelSeries Arctis Nova Pro Wireless", protocol: SteelSeriesProtocol::NovaProWireless },
-    SteelSeriesModel { pid: 0x12E5, name: "SteelSeries Arctis Nova Pro Wireless X", protocol: SteelSeriesProtocol::NovaProWireless },
+    SteelSeriesModel {
+        pid: 0x12E0,
+        name: "SteelSeries Arctis Nova Pro Wireless",
+        protocol: SteelSeriesProtocol::NovaProWireless,
+    },
+    SteelSeriesModel {
+        pid: 0x12E5,
+        name: "SteelSeries Arctis Nova Pro Wireless X",
+        protocol: SteelSeriesProtocol::NovaProWireless,
+    },
     // Classic Arctis 1 / 7 / 7+ / 9 / Pro Wireless
-    SteelSeriesModel { pid: 0x1260, name: "SteelSeries Arctis 7 (2017)", protocol: SteelSeriesProtocol::Arctis7 },
-    SteelSeriesModel { pid: 0x12AD, name: "SteelSeries Arctis 7 (2019)", protocol: SteelSeriesProtocol::Arctis7 },
-    SteelSeriesModel { pid: 0x1290, name: "SteelSeries Arctis Pro Wireless", protocol: SteelSeriesProtocol::ArctisProWireless },
-    SteelSeriesModel { pid: 0x1294, name: "SteelSeries Arctis Pro Wireless", protocol: SteelSeriesProtocol::ArctisProWireless },
-    SteelSeriesModel { pid: 0x12B3, name: "SteelSeries Arctis 1 Wireless", protocol: SteelSeriesProtocol::Arctis1 },
-    SteelSeriesModel { pid: 0x12C2, name: "SteelSeries Arctis 9 Wireless", protocol: SteelSeriesProtocol::Arctis9 },
-    SteelSeriesModel { pid: 0x2212, name: "SteelSeries Arctis 7+", protocol: SteelSeriesProtocol::Arctis7Plus },
-    SteelSeriesModel { pid: 0x2216, name: "SteelSeries Arctis 7P+/7X+", protocol: SteelSeriesProtocol::Arctis7Plus },
+    SteelSeriesModel {
+        pid: 0x1260,
+        name: "SteelSeries Arctis 7 (2017)",
+        protocol: SteelSeriesProtocol::Arctis7,
+    },
+    SteelSeriesModel {
+        pid: 0x12AD,
+        name: "SteelSeries Arctis 7 (2019)",
+        protocol: SteelSeriesProtocol::Arctis7,
+    },
+    SteelSeriesModel {
+        pid: 0x1290,
+        name: "SteelSeries Arctis Pro Wireless",
+        protocol: SteelSeriesProtocol::ArctisProWireless,
+    },
+    SteelSeriesModel {
+        pid: 0x1294,
+        name: "SteelSeries Arctis Pro Wireless",
+        protocol: SteelSeriesProtocol::ArctisProWireless,
+    },
+    SteelSeriesModel {
+        pid: 0x12B3,
+        name: "SteelSeries Arctis 1 Wireless",
+        protocol: SteelSeriesProtocol::Arctis1,
+    },
+    SteelSeriesModel {
+        pid: 0x12C2,
+        name: "SteelSeries Arctis 9 Wireless",
+        protocol: SteelSeriesProtocol::Arctis9,
+    },
+    SteelSeriesModel {
+        pid: 0x2212,
+        name: "SteelSeries Arctis 7+",
+        protocol: SteelSeriesProtocol::Arctis7Plus,
+    },
+    SteelSeriesModel {
+        pid: 0x2216,
+        name: "SteelSeries Arctis 7P+/7X+",
+        protocol: SteelSeriesProtocol::Arctis7Plus,
+    },
 ];
 
 /// Parsed headset battery status from a SteelSeries HID response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SteelSeriesReading {
-    Online { percent: u8, charging: ChargingState },
+    Online {
+        percent: u8,
+        charging: ChargingState,
+    },
     Sleeping,
 }
 
@@ -68,9 +147,7 @@ pub fn find_steelseries_model(vid: u16, pid: u16) -> Option<&'static SteelSeries
 
 /// Returns true if the HID interface targets SteelSeries vendor pages (`0xFF00` / `0xFFC0`, or `0` on Linux).
 pub fn is_steelseries_vendor_interface(usage_page: u16) -> bool {
-    usage_page == 0xFF00
-        || usage_page == 0xFFC0
-        || (cfg!(target_os = "linux") && usage_page == 0)
+    usage_page == 0xFF00 || usage_page == 0xFFC0 || (cfg!(target_os = "linux") && usage_page == 0)
 }
 
 fn strip_leading_zero_report_id(buf: &[u8]) -> &[u8] {
@@ -330,7 +407,8 @@ pub fn poll_steelseries_with_status(
     match reading {
         Some(SteelSeriesReading::Online { percent, charging }) => {
             let serial = crate::device_serial_or_vid_pid(info);
-            let raw_name = crate::clean_product_name(info).unwrap_or_else(|| model.name.to_string());
+            let raw_name =
+                crate::clean_product_name(info).unwrap_or_else(|| model.name.to_string());
             VendorPollStatus::Matched(vec![crate::build_hid_device(
                 format!("steelseries:{:04x}:{serial}", model.pid),
                 Some(raw_name),
@@ -343,10 +421,9 @@ pub fn poll_steelseries_with_status(
                 now,
             )])
         }
-        Some(SteelSeriesReading::Sleeping) | None => VendorPollStatus::Sleeping(format!(
-            "{} headset powered off or sleeping",
-            model.name
-        )),
+        Some(SteelSeriesReading::Sleeping) | None => {
+            VendorPollStatus::Sleeping(format!("{} headset powered off or sleeping", model.name))
+        }
     }
 }
 
@@ -357,8 +434,8 @@ mod tests {
     #[test]
     fn resolves_all_registered_steelseries_models() {
         for pid in [
-            0x2232, 0x2253, 0x2236, 0x2255, 0x2202, 0x2206, 0x220A, 0x220E, 0x2258, 0x12E0,
-            0x12E5, 0x12AD, 0x1260, 0x1290, 0x1294, 0x12B3, 0x12C2, 0x2212, 0x2216,
+            0x2232, 0x2253, 0x2236, 0x2255, 0x2202, 0x2206, 0x220A, 0x220E, 0x2258, 0x12E0, 0x12E5,
+            0x12AD, 0x1260, 0x1290, 0x1294, 0x12B3, 0x12C2, 0x2212, 0x2216,
         ] {
             assert!(
                 find_steelseries_model(STEELSERIES_VENDOR_ID, pid).is_some(),
@@ -405,7 +482,10 @@ mod tests {
             })
         );
         let nova7_off = [0xB0, 0x00, 0x00, 0x00];
-        assert_eq!(parse_nova7_b0(&nova7_off), Some(SteelSeriesReading::Sleeping));
+        assert_eq!(
+            parse_nova7_b0(&nova7_off),
+            Some(SteelSeriesReading::Sleeping)
+        );
 
         let mut nova_pro = [0u8; 16];
         nova_pro[0] = 0x06;

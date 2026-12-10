@@ -1,6 +1,4 @@
-use battmon_core::{
-    ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, ProviderError,
-};
+use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, ProviderError};
 use hidapi::{HidApi, HidDevice};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -524,25 +522,19 @@ fn query_hidpp20_slot(ctx: &SlotContext<'_>) -> SlotProbe {
             category = DeviceBattery::infer_category_from_name(&resolved);
             raw_name = Some(resolved);
         }
-        if let Some(type_resp) =
-            exchange_hidpp_packet(dev, &build_feature_request(device_idx, name_idx, 2, [0, 0, 0]))
-        {
+        if let Some(type_resp) = exchange_hidpp_packet(
+            dev,
+            &build_feature_request(device_idx, name_idx, 2, [0, 0, 0]),
+        ) {
             if !is_hidpp_error(&type_resp) {
-                category = map_hidpp_device_type(
-                    type_resp[4],
-                    raw_name.as_deref().unwrap_or_default(),
-                );
+                category =
+                    map_hidpp_device_type(type_resp[4], raw_name.as_deref().unwrap_or_default());
             }
         }
     }
 
     SlotProbe::Online(build_hidpp_device(
-        ctx,
-        raw_name,
-        category,
-        percent,
-        charging,
-        voltage_mv,
+        ctx, raw_name, category, percent, charging, voltage_mv,
     ))
 }
 
@@ -594,7 +586,11 @@ fn query_hidpp10_slot(ctx: &SlotContext<'_>) -> SlotProbe {
     SlotProbe::EmptyOrUnsupported
 }
 
-fn query_slot_with_fallback(ctx: &SlotContext<'_>, allow_long: bool, allow_short: bool) -> SlotProbe {
+fn query_slot_with_fallback(
+    ctx: &SlotContext<'_>,
+    allow_long: bool,
+    allow_short: bool,
+) -> SlotProbe {
     if allow_long {
         match query_hidpp20_slot(ctx) {
             SlotProbe::Online(dev_bat) => return SlotProbe::Online(dev_bat),
@@ -719,9 +715,8 @@ pub fn poll_logitech_devices() -> Result<Vec<DeviceBattery>, ProviderError> {
         let Ok(dev) = info.open_device(&api) else {
             continue;
         };
-        results.extend(
-            poll_logitech_device_with_diagnostics(&dev, info, &mut seen_ids, now).devices,
-        );
+        results
+            .extend(poll_logitech_device_with_diagnostics(&dev, info, &mut seen_ids, now).devices);
     }
 
     Ok(results)
