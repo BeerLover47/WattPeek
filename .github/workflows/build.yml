@@ -160,6 +160,26 @@ jobs:
                 }
               }
             ' CHANGELOG.md)
+            if [[ -f CHANGELOG.ru.md ]]; then
+              NOTES_RU=$(awk -v t1="## [${CURR_REF}]" -v t2="## [${TAG_NO_V}]" '
+                BEGIN { in_sec = 0; started = 0; blank = "" }
+                index($0, t1) == 1 || index($0, t2) == 1 { in_sec = 1; next }
+                in_sec && (/^## \[/ || /^\[[^\]]+\]: / || /^---$/) { exit }
+                in_sec {
+                  if ($0 ~ /^[[:space:]]*$/) {
+                    if (started) blank = blank "\n"
+                  } else {
+                    if (started) print blank $0
+                    else print $0
+                    started = 1
+                    blank = ""
+                  }
+                }
+              ' CHANGELOG.ru.md)
+              if [[ -n "${NOTES_RU//[[:space:]]/}" ]]; then
+                NOTES="${NOTES}"$'\n\n<details>\n<summary>🇷🇺 Описание на русском</summary>\n\n'"${NOTES_RU}"$'\n\n</details>'
+              fi
+            fi
           fi
 
           if [[ -z "${NOTES//[[:space:]]/}" ]]; then
