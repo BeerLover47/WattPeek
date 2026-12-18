@@ -60,7 +60,7 @@
 
 - **Header**: drag anywhere on the top bar; buttons left-to-right: **Refresh**, **Mini-Bar** + corner picker `▾` (Windows), **Settings**, **Minimize / Close**.
 - **Device tiles**: left-click toggles the `24h / 7d` discharge graph (hover for exact `%` and time); right-click hides a device.
-- **Settings**: Language (`EN / RU`), UI Scale, 10 Color Themes, Notifications & Sleeping devices, Taskbar widget, Hotkey & Updates, and **Advanced** (Demo mode, autostart, alert threshold, fast polling, diagnostics + **Request device**).
+- **Settings**: Language (`EN / RU`), UI Scale, 10 Color Themes, Launch on login, Notifications & Sleeping devices, Taskbar widget, Hotkey & Updates, and **Advanced** (Demo mode, alert threshold, fast polling, diagnostics + **Request device**).
 
 </details>
 
