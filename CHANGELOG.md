@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.1] - 2026-12-18
+
+### Fixed
+- Fixed "Request device" button opening the Documents folder instead of the browser on Windows (switched from `explorer.exe` to `ShellExecuteW`).
+
 ## [v1.0.0] - 2026-12-18
 
 ### Added
