@@ -2,21 +2,50 @@ use super::icons::render_app_logo_rgba;
 use super::{format_tray_device_label, format_win_tooltip};
 use crate::backend::DaemonBackend;
 use crate::i18n;
-use battmon_core::{DeviceBattery, UiLanguage};
+use battmon_core::{DeviceBattery, UiLanguage, UiTheme};
 use std::sync::Arc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, PostMessageW, TranslateMessage, MSG, WM_APP,
 };
 
 const WM_TRAY_REFRESH: u32 = WM_APP + 1;
 
+fn is_light_theme(theme: UiTheme) -> bool {
+    matches!(theme, UiTheme::Light | UiTheme::MintLight)
+}
+
+/// Syncs the native Win32 tray context menu (`TrackPopupMenu`) with WattPeek's dark/light theme
+/// via undocumented `uxtheme.dll` ordinals 135 (`SetPreferredAppMode`) and 136 (`FlushMenuThemes`).
+fn apply_win32_menu_theme(is_light: bool) {
+    type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
+    type FlushMenuThemesFn = unsafe extern "system" fn();
+
+    // PreferredAppMode: 2 = ForceDark, 3 = ForceLight
+    let mode: i32 = if is_light { 3 } else { 2 };
+    let dll_name: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
+    unsafe {
+        let hmod = LoadLibraryW(dll_name.as_ptr());
+        if hmod.is_null() {
+            return;
+        }
+        if let Some(proc) = GetProcAddress(hmod, 135usize as *const u8) {
+            let set_mode: SetPreferredAppModeFn = std::mem::transmute(proc);
+            let _ = set_mode(mode);
+        }
+        if let Some(proc) = GetProcAddress(hmod, 136usize as *const u8) {
+            let flush: FlushMenuThemesFn = std::mem::transmute(proc);
+            flush();
+        }
+    }
+}
+
 fn build_windows_menu(
     devices: &[DeviceBattery],
     hud_open: bool,
     mini_mode: bool,
-    demo_active: bool,
     lang: UiLanguage,
 ) -> (Menu, Vec<String>) {
     let menu = Menu::new();
@@ -55,25 +84,18 @@ fn build_windows_menu(
         i18n::tray_show_overlay(lang)
     };
     let refresh_label = i18n::tray_refresh_now(lang);
-    let demo_label = if demo_active {
-        i18n::disable_demo_mode(lang)
-    } else {
-        i18n::enable_demo_mode(lang)
-    };
     let exit_label = i18n::tray_exit(lang);
     sig.push(toggle_label.to_string());
     sig.push(overlay_label.to_string());
     sig.push(refresh_label.to_string());
-    sig.push(demo_label.to_string());
     sig.push(exit_label.to_string());
 
     let show = MenuItem::with_id("toggle", toggle_label, true, None);
     let overlay = MenuItem::with_id("toggle_overlay", overlay_label, true, None);
     let refresh = MenuItem::with_id("refresh", refresh_label, true, None);
-    let demo = MenuItem::with_id("demo", demo_label, true, None);
     let sep2 = PredefinedMenuItem::separator();
     let quit = MenuItem::with_id("quit", exit_label, true, None);
-    let _ = menu.append_items(&[&sep1, &show, &overlay, &refresh, &demo, &sep2, &quit]);
+    let _ = menu.append_items(&[&sep1, &show, &overlay, &refresh, &sep2, &quit]);
 
     (menu, sig)
 }
@@ -83,9 +105,15 @@ fn refresh_windows_tray(
     backend: &DaemonBackend,
     last_tooltip: &mut String,
     last_menu_sig: &mut Vec<String>,
+    last_light_theme: &mut bool,
 ) {
     let snap = backend.snapshot();
     let lang = snap.config.language;
+    let light = is_light_theme(snap.config.theme);
+    if *last_light_theme != light {
+        apply_win32_menu_theme(light);
+        *last_light_theme = light;
+    }
 
     let tooltip = format_win_tooltip(&snap.devices, lang);
     if *last_tooltip != tooltip {
@@ -97,7 +125,6 @@ fn refresh_windows_tray(
         &snap.devices,
         backend.is_hud_open(),
         snap.config.mini_mode,
-        snap.config.demo_mode,
         lang,
     );
     if *last_menu_sig != menu_sig {
@@ -116,19 +143,20 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
             "toggle" => b_menu.toggle_hud(),
             "toggle_overlay" => b_menu.toggle_overlay(),
             "refresh" => b_menu.trigger_refresh(),
-            "demo" => b_menu.update_config(|c| c.demo_mode = !c.demo_mode),
             "quit" => b_menu.quit_all(),
             _ => {}
         }));
 
         let snap = backend.snapshot();
         let lang = snap.config.language;
+        let mut last_light_theme = is_light_theme(snap.config.theme);
+        apply_win32_menu_theme(last_light_theme);
+
         let initial_tooltip = format_win_tooltip(&snap.devices, lang);
         let (initial_menu, mut last_menu_sig) = build_windows_menu(
             &snap.devices,
             backend.is_hud_open(),
             snap.config.mini_mode,
-            snap.config.demo_mode,
             lang,
         );
         let mut last_tooltip = initial_tooltip.clone();
@@ -166,7 +194,13 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 if msg.message == WM_TRAY_REFRESH {
                     if let Ok(ref t) = tray {
-                        refresh_windows_tray(t, &backend, &mut last_tooltip, &mut last_menu_sig);
+                        refresh_windows_tray(
+                            t,
+                            &backend,
+                            &mut last_tooltip,
+                            &mut last_menu_sig,
+                            &mut last_light_theme,
+                        );
                     }
                     continue;
                 }

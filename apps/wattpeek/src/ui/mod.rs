@@ -9,8 +9,8 @@ use crate::i18n;
 use crate::ipc::HudClient;
 use battmon_core::{OverlayPosition, UiTheme};
 use eframe::egui::{
-    self, Align, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, Pos2, RichText,
-    Stroke, ViewportCommand,
+    self, Align, CursorIcon, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, Pos2,
+    Rect, ResizeDirection, RichText, Stroke, Vec2, ViewportCommand,
 };
 use overlay::apply_win32_window_mode;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use widgets::{action_pill_button, ButtonColors, SmoothScrollState};
 pub struct WattPeekApp {
     client: Arc<HudClient>,
     show_settings: bool,
+    recording_hotkey: bool,
     show_diagnostics: bool,
     diag_copied_until: Option<f64>,
     show_close_modal: bool,
@@ -37,6 +38,60 @@ pub struct WattPeekApp {
     saved_hud_pos: Option<Pos2>,
     animated_pct: std::collections::HashMap<String, f32>,
     pub(super) expanded_device: Option<String>,
+    pub(super) history_window_7d: bool,
+    /// Window edge/corner currently under the pointer (frameless resize hit zone).
+    resize_hover: Option<ResizeDirection>,
+    /// State of a user-initiated frameless resize, used to persist the final size.
+    resize_track: Option<ResizeTrack>,
+    /// Re-apply HUD size/limits once a new zoom factor has taken effect.
+    pending_hud_resize: bool,
+    /// Ensures native Win11 rounded corners + DWM border are applied on initial HUD launch.
+    initial_win32_applied: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ResizeTrack {
+    last_size: Vec2,
+    stable_since: f64,
+    started_at: f64,
+}
+
+/// Side hit-zone thickness and corner hit-zone size for frameless window resizing.
+const RESIZE_EDGE: f32 = 6.0;
+const RESIZE_CORNER: f32 = 10.0;
+
+fn resize_direction_at(rect: Rect, pos: Pos2) -> Option<ResizeDirection> {
+    if !rect.contains(pos) {
+        return None;
+    }
+    let left = pos.x - rect.left();
+    let right = rect.right() - pos.x;
+    let top = pos.y - rect.top();
+    let bottom = rect.bottom() - pos.y;
+    let near_l = left <= RESIZE_CORNER;
+    let near_r = right <= RESIZE_CORNER;
+    let near_t = top <= RESIZE_CORNER;
+    let near_b = bottom <= RESIZE_CORNER;
+    match () {
+        _ if near_t && near_l => Some(ResizeDirection::NorthWest),
+        _ if near_t && near_r => Some(ResizeDirection::NorthEast),
+        _ if near_b && near_l => Some(ResizeDirection::SouthWest),
+        _ if near_b && near_r => Some(ResizeDirection::SouthEast),
+        _ if left <= RESIZE_EDGE => Some(ResizeDirection::West),
+        _ if right <= RESIZE_EDGE => Some(ResizeDirection::East),
+        _ if top <= RESIZE_EDGE => Some(ResizeDirection::North),
+        _ if bottom <= RESIZE_EDGE => Some(ResizeDirection::South),
+        _ => None,
+    }
+}
+
+fn resize_cursor(dir: ResizeDirection) -> CursorIcon {
+    match dir {
+        ResizeDirection::East | ResizeDirection::West => CursorIcon::ResizeHorizontal,
+        ResizeDirection::North | ResizeDirection::South => CursorIcon::ResizeVertical,
+        ResizeDirection::NorthWest | ResizeDirection::SouthEast => CursorIcon::ResizeNwSe,
+        ResizeDirection::NorthEast | ResizeDirection::SouthWest => CursorIcon::ResizeNeSw,
+    }
 }
 
 impl WattPeekApp {
@@ -45,6 +100,9 @@ impl WattPeekApp {
         let initial_cfg = client.snapshot().config;
         let initial_theme = initial_cfg.theme;
         configure_visuals(&cc.egui_ctx, initial_theme);
+        // UI scale is driven by settings (cfg.ui_scale); avoid Ctrl+/- fighting with it.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        cc.egui_ctx.set_zoom_factor(initial_cfg.clamped_ui_scale());
         client.bind_egui_ctx(cc.egui_ctx.clone());
 
         let logo_texture =
@@ -62,6 +120,7 @@ impl WattPeekApp {
         Self {
             client,
             show_settings: false,
+            recording_hotkey: false,
             show_diagnostics: false,
             diag_copied_until: None,
             show_close_modal: false,
@@ -79,7 +138,100 @@ impl WattPeekApp {
             saved_hud_pos: None,
             animated_pct: std::collections::HashMap::new(),
             expanded_device: None,
+            history_window_7d: false,
+            resize_hover: None,
+            resize_track: None,
+            pending_hud_resize: false,
+            initial_win32_applied: false,
         }
+    }
+
+    /// Keeps egui's zoom factor in sync with `cfg.ui_scale`; once a new zoom has taken
+    /// effect, re-applies the HUD window size so the whole layout scales uniformly.
+    fn sync_ui_scale(&mut self, ctx: &egui::Context, cfg: &battmon_core::AppConfig) {
+        let target = cfg.clamped_ui_scale();
+        if (ctx.zoom_factor() - target).abs() > 0.001 {
+            ctx.set_zoom_factor(target);
+            self.pending_hud_resize = true;
+        } else if self.pending_hud_resize {
+            self.pending_hud_resize = false;
+            if !self.mini_mode {
+                Self::apply_hud_window_size(ctx, cfg.clamped_hud_size());
+            }
+        }
+    }
+
+    /// Frameless edge/corner resize: hit-tests the pointer against the window border and
+    /// hands the drag over to the OS via `BeginResize`. Only active in the full HUD.
+    fn handle_frameless_resize(&mut self, ctx: &egui::Context) {
+        self.resize_hover = None;
+        if self.mini_mode || self.show_close_modal {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        if ctx.is_using_pointer() && !ctx.input(|i| i.pointer.primary_pressed()) {
+            return;
+        }
+        let Some(dir) = resize_direction_at(screen, pos) else {
+            return;
+        };
+        self.resize_hover = Some(dir);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+            let now = ctx.input(|i| i.time);
+            self.resize_track = Some(ResizeTrack {
+                last_size: screen.size(),
+                stable_since: now,
+                started_at: now,
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// Persists the HUD size after a user-initiated resize has settled.
+    /// The OS modal resize loop may swallow the mouse-up, so "settled" means the size
+    /// has been stable for a moment rather than relying solely on the pointer state.
+    fn track_resize_completion(&mut self, ctx: &egui::Context, cfg: &battmon_core::AppConfig) {
+        let Some(mut track) = self.resize_track else {
+            return;
+        };
+        if self.mini_mode {
+            self.resize_track = None;
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let size = ctx.screen_rect().size();
+        if (size - track.last_size).length() > 0.5 {
+            track.last_size = size;
+            track.stable_since = now;
+        }
+        let stable_for = now - track.stable_since;
+        let pointer_down = ctx.input(|i| i.pointer.primary_down());
+        if stable_for >= 0.35 && now - track.started_at >= 0.35 {
+            if let Some([w, h]) = battmon_core::config::clamp_hud_size([size.x, size.y]) {
+                let differs = match cfg.clamped_hud_size() {
+                    Some([sw, sh]) => (sw - w).abs() > 2.0 || (sh - h).abs() > 2.0,
+                    None => {
+                        (crate::HUD_WIDTH - w).abs() > 2.0 || (crate::HUD_HEIGHT - h).abs() > 2.0
+                    }
+                };
+                if differs {
+                    let saved = [w.round(), h.round()];
+                    self.client.update_config(|c| c.hud_size = Some(saved));
+                }
+            }
+            // Keep tracking for a while: the user may pause mid-resize, and the pointer
+            // state is unreliable around the OS modal resize loop.
+            if (stable_for >= 2.0 && !pointer_down) || stable_for >= 5.0 {
+                self.resize_track = None;
+                return;
+            }
+        }
+        self.resize_track = Some(track);
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 }
 
@@ -150,7 +302,9 @@ impl eframe::App for WattPeekApp {
         }
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.show_close_modal {
+            if self.recording_hotkey {
+                self.recording_hotkey = false;
+            } else if self.show_close_modal {
                 self.show_close_modal = false;
             } else if !ctx.wants_keyboard_input() {
                 if self.mini_mode {
@@ -161,6 +315,10 @@ impl eframe::App for WattPeekApp {
                     self.client.send(crate::ipc::ClientMsg::HideToTray);
                 }
             }
+        }
+
+        if !self.show_settings {
+            self.recording_hotkey = false;
         }
 
         if self.mini_mode
@@ -181,24 +339,40 @@ impl eframe::App for WattPeekApp {
             self.applied_theme = Some(cfg.theme);
         }
 
+        self.sync_ui_scale(ctx, cfg);
+
         if self.mini_mode {
+            self.resize_hover = None;
+            self.resize_track = None;
             self.render_mini_bar(ctx, &pal, style, cfg, &snap.devices);
             return;
         }
+
+        if !self.initial_win32_applied {
+            self.initial_win32_applied = true;
+            apply_win32_window_mode(false, false, true, 255);
+        }
+
+        self.handle_frameless_resize(ctx);
+        self.track_resize_completion(ctx, cfg);
 
         let shell_margin = if style.compact_spacing {
             Margin::symmetric(14, 12)
         } else {
             Margin::symmetric(16, 14)
         };
-        let shell_frame = Frame::NONE
-            .fill(pal.shell)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .inner_margin(shell_margin);
+        let shell_frame = Frame::NONE.fill(pal.shell).inner_margin(shell_margin);
 
         egui::CentralPanel::default()
             .frame(shell_frame)
             .show(ctx, |ui| {
+                let border_rect = ctx.screen_rect().shrink(0.5);
+                ui.painter().rect_stroke(
+                    border_rect,
+                    egui::CornerRadius::ZERO,
+                    Stroke::new(1.0_f32, pal.border),
+                    egui::StrokeKind::Inside,
+                );
                 self.render_header(ui, &pal, style, cfg);
                 ui.add_space(if style.compact_spacing { 8.0 } else { 10.0 });
 
@@ -215,6 +389,7 @@ impl eframe::App for WattPeekApp {
                         .clicked()
                         {
                             self.show_settings = false;
+                            self.recording_hotkey = false;
                         }
                         ui.add_space(6.0);
                         let mut heading = RichText::new(i18n::tooltip_settings(lang))
@@ -253,5 +428,56 @@ impl eframe::App for WattPeekApp {
         if self.show_close_modal {
             self.render_close_modal(ctx, &pal, style, cfg.language);
         }
+
+        // Resize cursor wins over any widget hover cursor set during this frame.
+        if let Some(dir) = self.resize_hover {
+            ctx.set_cursor_icon(resize_cursor(dir));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resize_direction_at, ResizeDirection};
+    use eframe::egui::{Pos2, Rect};
+
+    #[test]
+    fn resize_hit_zones() {
+        let r = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(368.0, 590.0));
+        assert_eq!(resize_direction_at(r, Pos2::new(184.0, 300.0)), None);
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(2.0, 300.0)),
+            Some(ResizeDirection::West)
+        );
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(366.0, 300.0)),
+            Some(ResizeDirection::East)
+        );
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(184.0, 3.0)),
+            Some(ResizeDirection::North)
+        );
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(184.0, 587.0)),
+            Some(ResizeDirection::South)
+        );
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(8.0, 8.0)),
+            Some(ResizeDirection::NorthWest)
+        );
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(360.0, 585.0)),
+            Some(ResizeDirection::SouthEast)
+        );
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(3.0, 588.0)),
+            Some(ResizeDirection::SouthWest)
+        );
+        assert_eq!(
+            resize_direction_at(r, Pos2::new(365.0, 2.0)),
+            Some(ResizeDirection::NorthEast)
+        );
+        // 8px from the side (outside the 6px edge zone, away from corners) is not a hit.
+        assert_eq!(resize_direction_at(r, Pos2::new(8.0, 300.0)), None);
     }
 }

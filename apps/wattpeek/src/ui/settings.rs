@@ -2,12 +2,78 @@ use super::theme::{LayoutStyle, ThemePalette};
 use super::widgets::{action_pill_button, toggle_switch, ButtonColors};
 use super::WattPeekApp;
 use crate::i18n;
-use battmon_core::{AppConfig, DiagnosticSnapshot, HotkeySpec, ProbeOutcome, UiLanguage, UiTheme};
 #[cfg(target_os = "windows")]
-use battmon_core::{OverlayPosition, TaskbarPosition};
+use battmon_core::TaskbarPosition;
+use battmon_core::{AppConfig, DiagnosticSnapshot, HotkeySpec, ProbeOutcome, UiLanguage, UiTheme};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Layout, Pos2, RichText, Sense, Stroke, Vec2,
 };
+
+const UI_SCALE_PRESETS: [(f32, &str); 3] = [(1.0, "100%"), (1.1, "110%"), (1.25, "125%")];
+
+fn egui_key_to_hotkey_token(key: egui::Key) -> Option<&'static str> {
+    use egui::Key;
+    match key {
+        Key::A => Some("A"),
+        Key::B => Some("B"),
+        Key::C => Some("C"),
+        Key::D => Some("D"),
+        Key::E => Some("E"),
+        Key::F => Some("F"),
+        Key::G => Some("G"),
+        Key::H => Some("H"),
+        Key::I => Some("I"),
+        Key::J => Some("J"),
+        Key::K => Some("K"),
+        Key::L => Some("L"),
+        Key::M => Some("M"),
+        Key::N => Some("N"),
+        Key::O => Some("O"),
+        Key::P => Some("P"),
+        Key::Q => Some("Q"),
+        Key::R => Some("R"),
+        Key::S => Some("S"),
+        Key::T => Some("T"),
+        Key::U => Some("U"),
+        Key::V => Some("V"),
+        Key::W => Some("W"),
+        Key::X => Some("X"),
+        Key::Y => Some("Y"),
+        Key::Z => Some("Z"),
+        Key::Num0 => Some("0"),
+        Key::Num1 => Some("1"),
+        Key::Num2 => Some("2"),
+        Key::Num3 => Some("3"),
+        Key::Num4 => Some("4"),
+        Key::Num5 => Some("5"),
+        Key::Num6 => Some("6"),
+        Key::Num7 => Some("7"),
+        Key::Num8 => Some("8"),
+        Key::Num9 => Some("9"),
+        Key::F1 => Some("F1"),
+        Key::F2 => Some("F2"),
+        Key::F3 => Some("F3"),
+        Key::F4 => Some("F4"),
+        Key::F5 => Some("F5"),
+        Key::F6 => Some("F6"),
+        Key::F7 => Some("F7"),
+        Key::F8 => Some("F8"),
+        Key::F9 => Some("F9"),
+        Key::F10 => Some("F10"),
+        Key::F11 => Some("F11"),
+        Key::F12 => Some("F12"),
+        _ => None,
+    }
+}
+
+fn format_hotkey_display(hotkey: &str) -> String {
+    hotkey
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
 
 fn format_diagnostic_report(diag: &DiagnosticSnapshot) -> String {
     let mut lines = Vec::new();
@@ -59,7 +125,7 @@ impl WattPeekApp {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(i18n::language_label(lang))
-                        .size(if style.compact_spacing { 11.5 } else { 12.0 })
+                        .size(if style.compact_spacing { 12.0 } else { 13.0 })
                         .color(pal.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -80,6 +146,125 @@ impl WattPeekApp {
 
             ui.add_space(2.0);
 
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(i18n::ui_scale_label(lang))
+                        .size(if style.compact_spacing { 12.0 } else { 13.0 })
+                        .color(pal.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = if style.compact_spacing { 4.0 } else { 5.0 };
+                    let current = cfg.clamped_ui_scale();
+                    for (scale, label) in UI_SCALE_PRESETS.into_iter().rev() {
+                        let selected = (current - scale).abs() < 0.01;
+                        let colors = if selected {
+                            ButtonColors::primary(pal)
+                        } else {
+                            ButtonColors::neutral(pal)
+                        };
+                        if action_pill_button(ui, style, label, colors, None).clicked() && !selected
+                        {
+                            self.client.update_config(|c| c.ui_scale = scale);
+                        }
+                    }
+                });
+            });
+
+            ui.label(
+                RichText::new(i18n::resize_hint(lang))
+                    .size(11.5)
+                    .color(pal.muted),
+            );
+            if cfg.hud_size.is_some()
+                && action_pill_button(
+                    ui,
+                    style,
+                    i18n::reset_window_size(lang),
+                    ButtonColors::neutral(pal),
+                    Some(ui.available_width()),
+                )
+                .clicked()
+            {
+                self.client.update_config(|c| c.hud_size = None);
+                Self::apply_hud_window_size(ui.ctx(), None);
+            }
+
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(i18n::theme_label(lang))
+                    .size(if style.compact_spacing { 12.0 } else { 13.0 })
+                    .color(pal.text),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                let pill_w = ((ui.available_width() - 6.0) * 0.5).floor().max(110.0);
+                for theme in UiTheme::ALL {
+                    let t_pal = ThemePalette::from_theme(theme);
+                    let selected = cfg.theme == theme;
+                    let row_h = if style.compact_spacing { 24.0 } else { 27.0 };
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(pill_w, row_h), Sense::click());
+                    let p = ui.painter_at(rect);
+                    let bg = if selected {
+                        pal.primary
+                    } else if resp.hovered() {
+                        pal.btn_hover
+                    } else if style.transparent_idle_btn {
+                        Color32::TRANSPARENT
+                    } else {
+                        pal.btn_bg
+                    };
+                    let rad = CornerRadius::same(style.control_radius);
+                    if bg != Color32::TRANSPARENT {
+                        p.rect_filled(rect, rad, bg);
+                    }
+                    if style.show_btn_border || selected || style.transparent_idle_btn {
+                        let stroke_col = if selected {
+                            pal.primary
+                        } else if style.transparent_idle_btn && !style.show_btn_border {
+                            Color32::from_rgba_unmultiplied(
+                                pal.border.r(),
+                                pal.border.g(),
+                                pal.border.b(),
+                                110,
+                            )
+                        } else {
+                            pal.border
+                        };
+                        p.rect_stroke(
+                            rect,
+                            rad,
+                            Stroke::new(1.0_f32, stroke_col),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    p.circle_filled(
+                        Pos2::new(rect.left() + 13.0, rect.center().y),
+                        5.0_f32,
+                        t_pal.swatch,
+                    );
+                    let font = if style.use_mono_labels {
+                        egui::FontId::monospace(12.0)
+                    } else {
+                        egui::FontId::proportional(12.0)
+                    };
+                    p.text(
+                        Pos2::new(rect.left() + 24.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        theme.label(lang),
+                        font,
+                        if selected { Color32::WHITE } else { pal.text },
+                    );
+                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.client.update_config(|c| c.theme = theme);
+                    }
+                }
+            });
+
+            ui.add_space(4.0);
+            LayoutStyle::draw_divider(ui, pal);
+            ui.add_space(2.0);
+
             let mut notify = cfg.notifications_enabled;
             if toggle_switch(
                 ui,
@@ -93,7 +278,7 @@ impl WattPeekApp {
             }
             ui.label(
                 RichText::new(i18n::notifications_hint(lang, cfg.low_threshold))
-                    .size(10.5)
+                    .size(11.0)
                     .color(pal.muted),
             );
 
@@ -191,99 +376,10 @@ impl WattPeekApp {
 
                     ui.label(
                         RichText::new(i18n::taskbar_drag_hint(lang))
-                            .size(10.5)
+                            .size(11.0)
                             .color(pal.muted),
                     );
                 }
-            }
-
-            #[cfg(target_os = "windows")]
-            {
-                ui.add_space(4.0);
-                LayoutStyle::draw_divider(ui, pal);
-                ui.add_space(4.0);
-
-                let overlay_title = if style.use_mono_labels {
-                    RichText::new(i18n::overlay_section_header(lang, true))
-                        .size(10.5)
-                        .monospace()
-                        .color(pal.muted)
-                } else {
-                    RichText::new(i18n::overlay_section_header(lang, false))
-                        .size(11.5)
-                        .strong()
-                        .color(pal.text)
-                };
-                ui.label(overlay_title);
-
-                for row in [
-                    OverlayPosition::PRESETS_TOP,
-                    OverlayPosition::PRESETS_BOTTOM,
-                ] {
-                    ui.columns(3, |cols| {
-                        for (idx, preset) in row.into_iter().enumerate() {
-                            let selected = cfg.mini_position == preset;
-                            let colors = if selected {
-                                ButtonColors::primary(pal)
-                            } else {
-                                ButtonColors::neutral(pal)
-                            };
-                            let w = cols[idx].available_width();
-                            if action_pill_button(
-                                &mut cols[idx],
-                                style,
-                                preset.arrow(),
-                                colors,
-                                Some(w),
-                            )
-                            .on_hover_text(preset.label(lang))
-                            .clicked()
-                            {
-                                self.client.update_config(|c| c.mini_position = preset);
-                            }
-                        }
-                    });
-                }
-
-                ui.columns(2, |cols| {
-                    let w0 = cols[0].available_width();
-                    let custom_selected = cfg.mini_position == OverlayPosition::Custom;
-                    let move_colors = if custom_selected {
-                        ButtonColors::primary(pal)
-                    } else {
-                        ButtonColors::neutral(pal)
-                    };
-                    if action_pill_button(
-                        &mut cols[0],
-                        style,
-                        i18n::overlay_move_manually(lang),
-                        move_colors,
-                        Some(w0),
-                    )
-                    .clicked()
-                    {
-                        self.enter_mini_mode(cols[0].ctx(), cfg, true);
-                    }
-
-                    let w1 = cols[1].available_width();
-                    if action_pill_button(
-                        &mut cols[1],
-                        style,
-                        i18n::overlay_launch(lang),
-                        ButtonColors::neutral(pal),
-                        Some(w1),
-                    )
-                    .clicked()
-                    {
-                        self.enter_mini_mode(cols[1].ctx(), cfg, false);
-                    }
-                });
-
-                ui.label(
-                    RichText::new(i18n::overlay_hint(lang))
-                        .size(10.5)
-                        .color(pal.muted),
-                );
             }
 
             ui.add_space(4.0);
@@ -292,12 +388,12 @@ impl WattPeekApp {
 
             let hotkey_updates_title = if style.use_mono_labels {
                 RichText::new(i18n::settings_hotkey_updates_title(lang))
-                    .size(10.5)
+                    .size(11.5)
                     .monospace()
                     .color(pal.muted)
             } else {
                 RichText::new(i18n::settings_hotkey_updates_title(lang))
-                    .size(11.5)
+                    .size(12.5)
                     .strong()
                     .color(pal.text)
             };
@@ -316,77 +412,97 @@ impl WattPeekApp {
                         .update_config(|c| c.hotkey_enabled = hotkey_enabled);
                 }
 
-                let draft_id = egui::Id::new("wattpeek_hotkey_draft");
-                let input_id = egui::Id::new("wattpeek_hotkey_input");
-                let is_focused = ui.ctx().memory(|m| m.has_focus(input_id));
-
-                let mut draft = ui
-                    .ctx()
-                    .data_mut(|d| d.get_temp::<(String, bool, String)>(draft_id))
-                    .unwrap_or_else(|| (cfg.hotkey.clone(), false, cfg.hotkey.clone()));
-
-                if !is_focused && draft.2 != cfg.hotkey {
-                    draft.0 = cfg.hotkey.clone();
-                    draft.1 = false;
-                    draft.2 = cfg.hotkey.clone();
-                }
-
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(i18n::shortcut_label(lang))
-                            .size(if style.compact_spacing { 11.5 } else { 12.0 })
-                            .color(pal.text),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut draft.0)
-                                .id(input_id)
-                                .desired_width(136.0),
-                        );
-                        if resp.changed() {
-                            draft.1 = false;
-                        }
-                        let esc_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if resp.lost_focus() && esc_pressed {
-                            draft = (cfg.hotkey.clone(), false, cfg.hotkey.clone());
-                        } else if resp.lost_focus() || (resp.has_focus() && enter_pressed) {
-                            match HotkeySpec::parse(&draft.0) {
-                                Ok(spec) => {
-                                    let canonical = spec.to_string();
-                                    draft.0 = canonical.clone();
-                                    draft.1 = false;
-                                    draft.2 = canonical.clone();
-                                    if canonical != cfg.hotkey {
-                                        self.client.update_config(|c| c.hotkey = canonical);
-                                    }
+                if self.recording_hotkey {
+                    let mut captured: Option<String> = None;
+                    let mut cancelled = false;
+                    ui.ctx().input(|i| {
+                        for event in &i.events {
+                            if let egui::Event::Key {
+                                key,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } = event
+                            {
+                                if *key == egui::Key::Escape {
+                                    cancelled = true;
+                                    break;
                                 }
-                                Err(_) => {
-                                    draft.1 = true;
+                                let has_ctrl = modifiers.ctrl || modifiers.command;
+                                let has_shift = modifiers.shift;
+                                let has_alt = modifiers.alt;
+                                if !(has_ctrl || has_shift || has_alt) {
+                                    continue;
+                                }
+                                let Some(key_token) = egui_key_to_hotkey_token(*key) else {
+                                    continue;
+                                };
+                                let mut parts: Vec<&str> = Vec::with_capacity(4);
+                                if has_ctrl {
+                                    parts.push("Ctrl");
+                                }
+                                if has_shift {
+                                    parts.push("Shift");
+                                }
+                                if has_alt {
+                                    parts.push("Alt");
+                                }
+                                parts.push(key_token);
+                                let candidate = parts.join("+");
+                                if let Ok(spec) = HotkeySpec::parse(&candidate) {
+                                    captured = Some(spec.to_string());
+                                    break;
                                 }
                             }
                         }
                     });
-                });
 
-                if draft.1 {
-                    let danger = if pal.is_light {
-                        Color32::from_rgb(225, 29, 72)
-                    } else {
-                        Color32::from_rgb(251, 113, 133)
-                    };
-                    ui.label(
-                        RichText::new(i18n::invalid_shortcut(lang))
-                            .size(10.5)
-                            .color(danger),
-                    );
+                    if cancelled {
+                        self.recording_hotkey = false;
+                    } else if let Some(canonical) = captured {
+                        if canonical != cfg.hotkey {
+                            self.client.update_config(|c| c.hotkey = canonical);
+                        }
+                        self.recording_hotkey = false;
+                    }
                 }
 
-                ui.ctx().data_mut(|d| d.insert_temp(draft_id, draft));
+                let display_hotkey = format_hotkey_display(&cfg.hotkey);
+                let (pill_label, pill_colors) = if self.recording_hotkey {
+                    (i18n::press_keys_hint(lang), ButtonColors::primary(pal))
+                } else {
+                    (display_hotkey.as_str(), ButtonColors::neutral(pal))
+                };
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(i18n::shortcut_label(lang))
+                            .size(if style.compact_spacing { 12.0 } else { 13.0 })
+                            .color(pal.text),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        if action_pill_button(ui, style, pill_label, pill_colors, None).clicked() {
+                            self.recording_hotkey = !self.recording_hotkey;
+                        }
+                        if self.recording_hotkey
+                            && action_pill_button(
+                                ui,
+                                style,
+                                "×",
+                                ButtonColors::neutral(pal),
+                                Some(style.btn_height),
+                            )
+                            .clicked()
+                        {
+                            self.recording_hotkey = false;
+                        }
+                    });
+                });
             } else {
                 ui.label(
                     RichText::new(i18n::hotkey_linux_hint(lang))
-                        .size(10.5)
+                        .size(11.0)
                         .color(pal.muted),
                 );
             }
@@ -421,7 +537,7 @@ impl WattPeekApp {
                 style.panel_frame(pal, true).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
                     let mut dev_hdr = RichText::new(i18n::dev_section_header(lang))
-                        .size(10.0)
+                        .size(11.5)
                         .strong()
                         .color(pal.muted);
                     if style.use_mono_labels {
@@ -429,76 +545,10 @@ impl WattPeekApp {
                     }
                     ui.label(dev_hdr);
 
-                    ui.label(
-                        RichText::new(i18n::theme_label(lang))
-                            .size(12.0)
-                            .color(pal.text),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        let pill_w = ((ui.available_width() - 6.0) * 0.5).floor().max(110.0);
-                        for theme in UiTheme::ALL {
-                            let t_pal = ThemePalette::from_theme(theme);
-                            let selected = cfg.theme == theme;
-                            let row_h = if style.compact_spacing { 22.0 } else { 25.0 };
-                            let (rect, resp) =
-                                ui.allocate_exact_size(Vec2::new(pill_w, row_h), Sense::click());
-                            let p = ui.painter_at(rect);
-                            let bg = if selected {
-                                pal.primary
-                            } else if resp.hovered() {
-                                pal.btn_hover
-                            } else if style.transparent_idle_btn {
-                                Color32::TRANSPARENT
-                            } else {
-                                pal.btn_bg
-                            };
-                            let rad = CornerRadius::same(style.control_radius);
-                            if bg != Color32::TRANSPARENT {
-                                p.rect_filled(rect, rad, bg);
-                            }
-                            if style.show_btn_border || selected || style.transparent_idle_btn {
-                                let stroke_col = if selected {
-                                    pal.primary
-                                } else if style.transparent_idle_btn && !style.show_btn_border {
-                                    Color32::from_rgba_unmultiplied(
-                                        pal.border.r(),
-                                        pal.border.g(),
-                                        pal.border.b(),
-                                        110,
-                                    )
-                                } else {
-                                    pal.border
-                                };
-                                p.rect_stroke(
-                                    rect,
-                                    rad,
-                                    Stroke::new(1.0_f32, stroke_col),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                            p.circle_filled(
-                                Pos2::new(rect.left() + 13.0, rect.center().y),
-                                5.0_f32,
-                                t_pal.swatch,
-                            );
-                            let font = if style.use_mono_labels {
-                                egui::FontId::monospace(10.0)
-                            } else {
-                                egui::FontId::proportional(10.5)
-                            };
-                            p.text(
-                                Pos2::new(rect.left() + 24.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                theme.label(lang),
-                                font,
-                                if selected { Color32::WHITE } else { pal.text },
-                            );
-                            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                self.client.update_config(|c| c.theme = theme);
-                            }
-                        }
-                    });
+                    let mut demo = cfg.demo_mode;
+                    if toggle_switch(ui, pal, style, i18n::demo_mode_label(lang), &mut demo) {
+                        self.client.update_config(|c| c.demo_mode = demo);
+                    }
 
                     let mut auto = autostart_enabled;
                     if toggle_switch(ui, pal, style, i18n::autostart(lang), &mut auto) {
@@ -506,20 +556,30 @@ impl WattPeekApp {
                     }
 
                     let mut low_thresh = cfg.low_threshold;
+                    let label_size = if style.compact_spacing { 12.0 } else { 13.0 };
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(i18n::alert_threshold(lang))
-                                .size(if style.compact_spacing { 11.5 } else { 12.0 })
+                                .size(label_size)
                                 .color(pal.text),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .add(egui::Slider::new(&mut low_thresh, 5..=50).suffix("%"))
-                                .changed()
-                            {
-                                self.client.update_config(|c| c.low_threshold = low_thresh);
-                            }
+                            ui.label(
+                                RichText::new(format!("{low_thresh}%"))
+                                    .size(label_size)
+                                    .strong()
+                                    .color(pal.primary),
+                            );
                         });
+                    });
+                    ui.scope(|ui| {
+                        ui.spacing_mut().slider_width = ui.available_width().max(120.0);
+                        if ui
+                            .add(egui::Slider::new(&mut low_thresh, 5..=50).show_value(false))
+                            .changed()
+                        {
+                            self.client.update_config(|c| c.low_threshold = low_thresh);
+                        }
                     });
 
                     let mut show_names = cfg.show_device_names;

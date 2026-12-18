@@ -3,11 +3,94 @@ use crate::model::{ChargingState, DeviceBattery, DeviceCategory, NotificationEve
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAX_HISTORY_POINTS: usize = 60;
+const HISTORY_RETENTION_SECS: u64 = 7 * 86_400;
+const MAX_HISTORY_POINTS: usize = 2048;
+const HISTORY_MIN_DEDUP_SECS: u64 = 300;
+const DISCHARGE_MAX_SEGMENT_SECS: u64 = 45 * 60;
+const DISCHARGE_MIN_ACTIVE_SECS: u64 = 30 * 60;
+const DISCHARGE_MIN_DROP_PCT: u64 = 2;
 const HYSTERESIS_LOW_RESET: u8 = 5;
 const HYSTERESIS_CRIT_RESET: u8 = 3;
 const FULL_CHARGE_RESET_THRESHOLD: u8 = 95;
 const SLEEP_CACHE_TTL_SECS: u64 = 86_400;
+
+/// Summary statistics computed from a device's battery history window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DischargeStats {
+    pub min_pct: u8,
+    pub max_pct: u8,
+    pub drain_pct_per_hour: Option<f32>,
+    pub estimated_hours_left: Option<f32>,
+}
+
+/// Analyzes battery history over active discharge segments only (ignoring charging rises,
+/// long sleep/offline gaps > 45m, and sub-threshold sensor jitter).
+pub fn analyze_discharge(history: &[(u64, u8)], current_percent: Option<u8>) -> DischargeStats {
+    if history.is_empty() {
+        let fallback = current_percent.map(|p| p.min(100)).unwrap_or(0);
+        return DischargeStats {
+            min_pct: fallback,
+            max_pct: fallback,
+            drain_pct_per_hour: None,
+            estimated_hours_left: None,
+        };
+    }
+
+    let (min_pct, max_pct) = history.iter().fold((100_u8, 0_u8), |(lo, hi), &(_, p)| {
+        let p = p.min(100);
+        (lo.min(p), hi.max(p))
+    });
+
+    let mut active_secs: u64 = 0;
+    let mut total_drop: u64 = 0;
+
+    for pair in history.windows(2) {
+        let (t_prev, p_prev) = (pair[0].0, pair[0].1.min(100));
+        let (t_next, p_next) = (pair[1].0, pair[1].1.min(100));
+        if t_next <= t_prev {
+            continue;
+        }
+        let dt = t_next - t_prev;
+        if (1..=DISCHARGE_MAX_SEGMENT_SECS).contains(&dt) && p_next <= p_prev {
+            active_secs = active_secs.saturating_add(dt);
+            total_drop = total_drop.saturating_add(u64::from(p_prev - p_next));
+        }
+    }
+
+    if active_secs < DISCHARGE_MIN_ACTIVE_SECS || total_drop < DISCHARGE_MIN_DROP_PCT {
+        return DischargeStats {
+            min_pct,
+            max_pct,
+            drain_pct_per_hour: None,
+            estimated_hours_left: None,
+        };
+    }
+
+    let rate = (total_drop as f32) / (active_secs as f32 / 3600.0);
+    if !rate.is_finite() || rate <= 0.0 {
+        return DischargeStats {
+            min_pct,
+            max_pct,
+            drain_pct_per_hour: None,
+            estimated_hours_left: None,
+        };
+    }
+
+    let cur = current_percent
+        .or_else(|| history.last().map(|&(_, p)| p))
+        .map(|p| p.min(100));
+    let estimated_hours_left = cur.map(|pct| {
+        let raw = ((pct as f32) / rate).clamp(0.1, 999.0);
+        (raw * 10.0).round() / 10.0
+    });
+
+    DischargeStats {
+        min_pct,
+        max_pct,
+        drain_pct_per_hour: Some(rate),
+        estimated_hours_left,
+    }
+}
 
 #[derive(Debug, Default, Clone, Copy)]
 struct AlertState {
@@ -20,6 +103,7 @@ struct AlertState {
 /// Aggregates devices from multiple providers, deduplicates, estimates runtime, and manages alert hysteresis.
 pub struct DeviceAggregator {
     history: HashMap<String, VecDeque<(u64, u8)>>,
+    history_dirty: bool,
     alerts: HashMap<String, AlertState>,
     last_seen: HashMap<String, DeviceBattery>,
 }
@@ -34,6 +118,7 @@ impl DeviceAggregator {
     pub fn new() -> Self {
         Self {
             history: HashMap::new(),
+            history_dirty: false,
             alerts: HashMap::new(),
             last_seen: HashMap::new(),
         }
@@ -46,6 +131,44 @@ impl DeviceAggregator {
             .filter(|(_, q)| !q.is_empty())
             .map(|(id, q)| (id.clone(), q.iter().copied().collect()))
             .collect()
+    }
+
+    /// Exports persisted history for real (non-mock) devices.
+    pub fn export_history(&self) -> HashMap<String, Vec<(u64, u8)>> {
+        self.history
+            .iter()
+            .filter(|(id, q)| !id.starts_with("mock:") && !q.is_empty())
+            .map(|(id, q)| (id.clone(), q.iter().copied().collect()))
+            .collect()
+    }
+
+    /// Imports persisted history, pruning points older than 7 days and capping at `MAX_HISTORY_POINTS`.
+    pub fn import_history(&mut self, data: HashMap<String, Vec<(u64, u8)>>, now_epoch: u64) {
+        let cutoff = now_epoch.saturating_sub(HISTORY_RETENTION_SECS);
+        for (id, points) in data {
+            if id.starts_with("mock:") {
+                continue;
+            }
+            let mut filtered: Vec<(u64, u8)> = points
+                .into_iter()
+                .filter(|&(ts, _)| ts >= cutoff)
+                .map(|(ts, pct)| (ts, pct.min(100)))
+                .collect();
+            if filtered.is_empty() {
+                continue;
+            }
+            filtered.sort_by_key(|&(ts, _)| ts);
+            if filtered.len() > MAX_HISTORY_POINTS {
+                let drop_count = filtered.len() - MAX_HISTORY_POINTS;
+                filtered.drain(..drop_count);
+            }
+            self.history.insert(id, VecDeque::from(filtered));
+        }
+    }
+
+    /// Returns true if new history points were recorded since the last call to [`Self::take_history_dirty`].
+    pub fn take_history_dirty(&mut self) -> bool {
+        std::mem::replace(&mut self.history_dirty, false)
     }
 
     /// Assigns source priority so direct HID/sysfs hardware telemetry wins over generic OS reports.
@@ -163,7 +286,9 @@ impl DeviceAggregator {
             active_dedup_keys.insert(Self::dedup_key(dev));
 
             if let Some(pct) = dev.percent {
-                self.record_history(&dev.id, dev.updated_at_epoch, pct, dev.charging);
+                if !dev.id.starts_with("mock:") {
+                    self.record_history(&dev.id, dev.updated_at_epoch, pct);
+                }
                 if dev.estimated_hours_left.is_none() {
                     dev.estimated_hours_left = self.estimate_hours_left(&dev.id, pct, dev.charging);
                 }
@@ -221,21 +346,27 @@ impl DeviceAggregator {
         (devices, notifications)
     }
 
-    fn record_history(&mut self, id: &str, epoch: u64, percent: u8, charging: ChargingState) {
+    fn record_history(&mut self, id: &str, epoch: u64, percent: u8) {
         let queue = self.history.entry(id.to_string()).or_default();
-        if charging == ChargingState::Charging {
-            queue.clear();
-            return;
+        let cutoff = epoch.saturating_sub(HISTORY_RETENTION_SECS);
+        while let Some(&(front_ts, _)) = queue.front() {
+            if front_ts < cutoff {
+                queue.pop_front();
+            } else {
+                break;
+            }
         }
+        let pct = percent.min(100);
         if let Some(&(last_ts, last_pct)) = queue.back() {
-            if epoch <= last_ts || (last_pct == percent && epoch - last_ts < 60) {
+            if epoch <= last_ts || (last_pct == pct && epoch - last_ts < HISTORY_MIN_DEDUP_SECS) {
                 return;
             }
         }
-        queue.push_back((epoch, percent));
+        queue.push_back((epoch, pct));
         while queue.len() > MAX_HISTORY_POINTS {
             queue.pop_front();
         }
+        self.history_dirty = true;
     }
 
     fn estimate_hours_left(
@@ -248,18 +379,8 @@ impl DeviceAggregator {
             return None;
         }
         let queue = self.history.get(id)?;
-        let (first_ts, first_pct) = *queue.front()?;
-        let (last_ts, last_pct) = *queue.back()?;
-        let elapsed_secs = last_ts.saturating_sub(first_ts);
-        if elapsed_secs < 300 || first_pct <= last_pct {
-            return None;
-        }
-        let drop = (first_pct - last_pct) as f32;
-        let rate_per_hour = drop / (elapsed_secs as f32 / 3600.0);
-        if rate_per_hour <= 0.05 {
-            return None;
-        }
-        Some(((current_pct as f32) / rate_per_hour * 10.0).round() / 10.0)
+        let points: Vec<(u64, u8)> = queue.iter().copied().collect();
+        analyze_discharge(&points, Some(current_pct)).estimated_hours_left
     }
 
     fn evaluate_alert(
@@ -544,17 +665,27 @@ mod tests {
         let mut agg = DeviceAggregator::new();
         let cfg = AppConfig::default();
 
-        agg.ingest(
+        agg.ingest_at(
             vec![make_dev("m1", None, DeviceCategory::Mouse, 80, "hid", 1000)],
             &cfg,
+            1000,
         );
-        let (devs, _) = agg.ingest(
+        agg.ingest_at(
+            vec![make_dev("m1", None, DeviceCategory::Mouse, 75, "hid", 2800)],
+            &cfg,
+            2800,
+        );
+        let (devs, _) = agg.ingest_at(
             vec![make_dev("m1", None, DeviceCategory::Mouse, 70, "hid", 4600)],
             &cfg,
+            4600,
         );
         assert_eq!(devs[0].estimated_hours_left, Some(7.0));
         let hist = agg.history_snapshot();
-        assert_eq!(hist.get("m1"), Some(&vec![(1000, 80), (4600, 70)]));
+        assert_eq!(
+            hist.get("m1"),
+            Some(&vec![(1000, 80), (2800, 75), (4600, 70)])
+        );
     }
 
     #[test]
@@ -751,7 +882,7 @@ mod tests {
     }
 
     #[test]
-    fn history_snapshot_tracks_discharging_and_excludes_empty_or_charging() {
+    fn history_snapshot_deduplicates_5min_and_preserves_across_charging() {
         let mut agg = DeviceAggregator::new();
         let cfg = AppConfig::default();
 
@@ -769,19 +900,6 @@ mod tests {
         );
         unknown_pct.percent = None;
         agg.ingest_at(vec![unknown_pct], &cfg, 100);
-        assert!(agg.history_snapshot().is_empty());
-
-        // Charging device produces no history entry.
-        let mut charging_only = make_dev(
-            "hid:c1",
-            Some("Charger"),
-            DeviceCategory::Keyboard,
-            50,
-            "hid",
-            100,
-        );
-        charging_only.charging = ChargingState::Charging;
-        agg.ingest_at(vec![charging_only], &cfg, 100);
         assert!(agg.history_snapshot().is_empty());
 
         // Discharging devices record exact (epoch, percent) points.
@@ -803,14 +921,14 @@ mod tests {
         );
         agg.ingest_at(vec![m1, k1], &cfg, 1000);
 
-        // Same percent within <60s is skipped; percent change or >=60s is recorded.
+        // Same percent within < 5 minutes (300s) is skipped; percent change is recorded immediately.
         let m1_dup = make_dev(
             "hid:m1",
             Some("Mouse A"),
             DeviceCategory::Mouse,
             85,
             "hid",
-            1030,
+            1200,
         );
         let k1_drop = make_dev(
             "hid:k1",
@@ -818,17 +936,18 @@ mod tests {
             DeviceCategory::Keyboard,
             59,
             "hid",
-            1030,
+            1200,
         );
-        agg.ingest_at(vec![m1_dup, k1_drop], &cfg, 1030);
+        agg.ingest_at(vec![m1_dup, k1_drop], &cfg, 1200);
 
+        // After >= 5 minutes (300s) at same percent, a point is recorded.
         let m1_next = make_dev(
             "hid:m1",
             Some("Mouse A"),
             DeviceCategory::Mouse,
             84,
             "hid",
-            1120,
+            1500,
         );
         let k1_steady = make_dev(
             "hid:k1",
@@ -836,51 +955,117 @@ mod tests {
             DeviceCategory::Keyboard,
             59,
             "hid",
-            1120,
+            1500,
         );
-        agg.ingest_at(vec![m1_next, k1_steady], &cfg, 1120);
+        agg.ingest_at(vec![m1_next, k1_steady], &cfg, 1500);
 
         let snap = agg.history_snapshot();
         assert_eq!(snap.len(), 2);
-        assert_eq!(snap.get("hid:m1"), Some(&vec![(1000, 85), (1120, 84)]));
+        assert_eq!(snap.get("hid:m1"), Some(&vec![(1000, 85), (1500, 84)]));
         assert_eq!(
             snap.get("hid:k1"),
-            Some(&vec![(1000, 60), (1030, 59), (1120, 59)])
+            Some(&vec![(1000, 60), (1200, 59), (1500, 59)])
         );
 
-        // Switching m1 to Charging clears its history and excludes it from history_snapshot(),
-        // while leaving k1 intact.
+        // Switching m1 to Charging preserves 7-day history and appends the charging point.
         let mut m1_charging = make_dev(
-            "hid:m1",
-            Some("Mouse A"),
-            DeviceCategory::Mouse,
-            86,
-            "hid",
-            1200,
-        );
-        m1_charging.charging = ChargingState::Charging;
-        agg.ingest_at(vec![m1_charging], &cfg, 1200);
-
-        let snap_after_charge = agg.history_snapshot();
-        assert!(!snap_after_charge.contains_key("hid:m1"));
-        assert_eq!(
-            snap_after_charge.get("hid:k1"),
-            Some(&vec![(1000, 60), (1030, 59), (1120, 59)])
-        );
-
-        // Resuming discharge on m1 starts a fresh history series.
-        let m1_resumed = make_dev(
             "hid:m1",
             Some("Mouse A"),
             DeviceCategory::Mouse,
             95,
             "hid",
-            1300,
+            1800,
         );
-        agg.ingest_at(vec![m1_resumed], &cfg, 1300);
+        m1_charging.charging = ChargingState::Charging;
+        agg.ingest_at(vec![m1_charging], &cfg, 1800);
+
+        let snap_after_charge = agg.history_snapshot();
         assert_eq!(
-            agg.history_snapshot().get("hid:m1"),
-            Some(&vec![(1300, 95)])
+            snap_after_charge.get("hid:m1"),
+            Some(&vec![(1000, 85), (1500, 84), (1800, 95)])
+        );
+    }
+
+    #[test]
+    fn analyze_discharge_rejects_jitter_and_short_windows() {
+        // Empty history.
+        let empty = analyze_discharge(&[], Some(50));
+        assert_eq!(empty.min_pct, 50);
+        assert_eq!(empty.max_pct, 50);
+        assert_eq!(empty.drain_pct_per_hour, None);
+        assert_eq!(empty.estimated_hours_left, None);
+
+        // 1% sensor noise over 40 minutes -> total_drop < 2%, must NOT forecast.
+        let jitter = analyze_discharge(&[(0, 36), (1200, 35), (2400, 35)], Some(35));
+        assert_eq!(jitter.min_pct, 35);
+        assert_eq!(jitter.max_pct, 36);
+        assert_eq!(jitter.drain_pct_per_hour, None);
+        assert_eq!(jitter.estimated_hours_left, None);
+
+        // 5% drop over only 20 minutes (< 30m minimum) -> must NOT forecast.
+        let too_short = analyze_discharge(&[(0, 80), (600, 77), (1200, 75)], Some(75));
+        assert_eq!(too_short.drain_pct_per_hour, None);
+        assert_eq!(too_short.estimated_hours_left, None);
+    }
+
+    #[test]
+    fn analyze_discharge_ignores_charging_and_long_gaps() {
+        // Discharge 80 -> 76 over 40m (2x 20m segments), then 3-hour sleep gap,
+        // then charging 76 -> 100 over 20m, then discharge 100 -> 98 over 20m.
+        // Active discharge segments:
+        //   (0..1200): drop 2%, dt 1200s
+        //   (1200..2400): drop 2%, dt 1200s
+        //   (2400..13200): dt = 10800s > 2700s -> ignored
+        //   (13200..14400): 76 -> 100 (charging rise) -> ignored
+        //   (14400..15600): drop 2%, dt 1200s
+        // Total active: 3600s (1.0h), total drop: 6% => rate = 6.0%/h.
+        // At current_percent = 98 => 98 / 6 = 16.333 -> 16.3h.
+        let history = vec![
+            (0, 80),
+            (1200, 78),
+            (2400, 76),
+            (13_200, 76),
+            (14_400, 100),
+            (15_600, 98),
+        ];
+        let stats = analyze_discharge(&history, Some(98));
+        assert_eq!(stats.min_pct, 76);
+        assert_eq!(stats.max_pct, 100);
+        let rate = stats.drain_pct_per_hour.expect("expected valid drain rate");
+        assert!((rate - 6.0).abs() < 1e-3, "got rate {rate}");
+        assert_eq!(stats.estimated_hours_left, Some(16.3));
+    }
+
+    #[test]
+    fn import_and_export_history_prunes_older_than_7_days_and_caps_points() {
+        let mut agg = DeviceAggregator::new();
+        let now = 2_000_000_u64;
+        let seven_days = 7 * 86_400_u64;
+
+        let mut data = HashMap::new();
+        data.insert(
+            "hid:mouse".to_string(),
+            vec![
+                (now - seven_days - 100, 99), // too old -> pruned
+                (now - seven_days, 90),       // exact boundary -> kept
+                (now - 3600, 80),
+                (now, 75),
+            ],
+        );
+        data.insert("mock:mouse".to_string(), vec![(now, 50)]); // mock -> ignored
+        data.insert(
+            "hid:stale".to_string(),
+            vec![(now - seven_days - 1, 50)], // all points expired -> dropped
+        );
+
+        agg.import_history(data, now);
+        let exported = agg.export_history();
+        assert_eq!(exported.len(), 1);
+        assert!(!exported.contains_key("mock:mouse"));
+        assert!(!exported.contains_key("hid:stale"));
+        assert_eq!(
+            exported.get("hid:mouse"),
+            Some(&vec![(now - seven_days, 90), (now - 3600, 80), (now, 75)])
         );
     }
 }

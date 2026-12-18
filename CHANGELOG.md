@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.1] - 2026-12-18
+
+### Added
+- **24h / 7d Persisted Discharge History & Interactive Graph** — battery history is now persisted to disk (`history.json`, up to 7 days), with a `24h | 7d` window toggle, auto-scaled Y-axis, translucent area fill, interactive hover readout (`percent · time ago`), honest active-discharge drain rate (`-%/h · ≈ X h`), and a clean non-overlapping card header.
+- **Frameless Window Resize & UI Scale** — drag any edge or corner of the HUD to resize (`340–640 × 420–960`, saved in `config.json`), with an automatic 3-column tile grid when widened (`>= 500px`), configurable UI scale (`100% / 110% / 125%`) + **Reset window size** in Settings, and bumped default base fonts for better readability at 100%.
+
+### Changed
+- **Compact Gaming Overlay & Header Anchor Picker (Windows)** — slimmed Mini-Bar overlay height to `30px` with exact font-metric auto-fit width (no empty gap before the `✓` lock button, up to 6 devices without `+1`), added a compact segmented Mini-Bar button in the header with an active-corner indicator and `▾` anchor popup (`↖ ↑ ↗` / `↙ ↓ ↘` / `Move manually`), and removed the duplicate overlay position block from Settings.
+- **Header, Icons & Empty State Polish** — removed the `Demo` button from the HUD header (moved into **Advanced** settings, with a `· DEMO` badge in the footer when active), enabled full-header dragging (including top/side padding), and updated icons (crisp Refresh arrow, 8-tooth Settings gear, dedicated diagonal Stylus icon, horizontal Battery icon for Other, improved compact Keyboard icon) plus a primary **Refresh** button on the empty state.
+- **Settings & Tray Polish** — moved **Interface theme** out of Developer Mode into main Settings, renamed Developer Mode to **Advanced**, replaced the hotkey text input with an interactive click-to-record key pill (with `×` / `Esc` cancel), synced the native Windows tray context menu dark/light theme with WattPeek's theme (`uxtheme.dll`), and removed Demo from tray menus.
+
+### Fixed
+- **Alert threshold slider overlap** — fixed layout overlap on the Alert threshold slider in **Advanced** settings.
+- **Windows 11 frameless window border** — fixed the initial Windows 11 rounded border and right-edge 1px frame clipping on startup.
+
 ## [v0.2.0] - 2026-12-10
 
 ### Added
@@ -110,7 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HUD with 5 layouts, 10 color themes, system tray integration, background daemon, and `--tray` / `--diag` CLI flags.
 - Top-level launchers (`windows/WattPeek.bat`, `linux/start.sh`) and GitHub Actions release packaging (`.exe`, `.deb`, `.tar.gz`).
 
-[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.2.1...HEAD
+[v0.2.1]: https://github.com/BeerLover47/WattPeek/compare/v0.2.0...v0.2.1
 [v0.2.0]: https://github.com/BeerLover47/WattPeek/compare/v0.1.9...v0.2.0
 [v0.1.9]: https://github.com/BeerLover47/WattPeek/compare/v0.1.8-beta...v0.1.9
 [v0.1.8-beta]: https://github.com/BeerLover47/WattPeek/compare/v0.1.7-beta...v0.1.8-beta

@@ -16,9 +16,9 @@ use ipc::HudClient;
 
 pub(crate) const HUD_WIDTH: f32 = 368.0;
 pub(crate) const HUD_HEIGHT: f32 = 590.0;
-pub(crate) const MINI_HEIGHT: f32 = 42.0;
-pub(crate) const MINI_MIN_WIDTH: f32 = 120.0;
-pub(crate) const MINI_MAX_WIDTH: f32 = 440.0;
+pub(crate) const MINI_HEIGHT: f32 = 30.0;
+pub(crate) const MINI_MIN_WIDTH: f32 = 72.0;
+pub(crate) const MINI_MAX_WIDTH: f32 = 520.0;
 
 fn log_file_path() -> std::path::PathBuf {
     dirs::config_dir()
@@ -195,18 +195,37 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
     tracing::info!("HUD connected to daemon IPC, initializing eframe window");
 
     let initial_cfg = client.snapshot().config;
+    // Window sizes are stored in egui points; the builder takes logical pixels before the
+    // egui zoom factor is applied, so scale them by the configured UI scale.
+    let scale = initial_cfg.clamped_ui_scale();
     let initial_size = if initial_cfg.mini_mode {
-        [280.0, MINI_HEIGHT]
+        [280.0 * scale, MINI_HEIGHT * scale]
     } else {
-        [HUD_WIDTH, HUD_HEIGHT]
+        let [w, h] = initial_cfg
+            .clamped_hud_size()
+            .unwrap_or([HUD_WIDTH, HUD_HEIGHT]);
+        [w * scale, h * scale]
     };
+    let min_size = if initial_cfg.mini_mode {
+        [MINI_MIN_WIDTH * scale, 26.0 * scale]
+    } else {
+        [
+            battmon_core::config::HUD_MIN_WIDTH * scale,
+            battmon_core::config::HUD_MIN_HEIGHT * scale,
+        ]
+    };
+    let max_size = [
+        battmon_core::config::HUD_MAX_WIDTH * scale,
+        battmon_core::config::HUD_MAX_HEIGHT * scale,
+    ];
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(initial_size)
-        .with_min_inner_size([120.0, 36.0])
+        .with_min_inner_size(min_size)
+        .with_max_inner_size(max_size)
         .with_transparent(false)
         .with_decorations(false)
-        .with_resizable(false)
+        .with_resizable(true)
         .with_active(true)
         .with_app_id("wattpeek")
         .with_title("WattPeek");

@@ -15,14 +15,19 @@ use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, Notify};
 use tracing::{debug, info, warn};
 
+const HISTORY_SAVE_THROTTLE_SECS: u64 = 60;
+
 pub struct DaemonBackend {
     config_path: PathBuf,
+    history_path: PathBuf,
+    last_history_save: Mutex<Option<Instant>>,
+    history_dirty: AtomicBool,
     config: RwLock<AppConfig>,
     aggregator: Mutex<DeviceAggregator>,
     devices: RwLock<Vec<DeviceBattery>>,
@@ -50,6 +55,7 @@ impl DaemonBackend {
     pub fn new() -> Arc<Self> {
         let base_cfg = dirs::config_dir().unwrap_or_else(std::env::temp_dir);
         let config_path = base_cfg.join("wattpeek").join("config.json");
+        let history_path = base_cfg.join("wattpeek").join("history.json");
         let bazelevs_path = base_cfg.join("bazelevs").join("config.json");
         if bazelevs_path.exists() {
             if let Some(parent) = config_path.parent() {
@@ -59,15 +65,37 @@ impl DaemonBackend {
             let _ = std::fs::remove_file(&bazelevs_path);
         }
         let config = AppConfig::load_or_default(&config_path);
+        let mut aggregator = DeviceAggregator::new();
+        let now_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(raw) = std::fs::read_to_string(&history_path) {
+            match serde_json::from_str::<HashMap<String, Vec<(u64, u8)>>>(&raw) {
+                Ok(data) => {
+                    aggregator.import_history(data, now_epoch);
+                }
+                Err(err) => {
+                    warn!(
+                        "Ignoring corrupt history file {}: {err}",
+                        history_path.display()
+                    );
+                }
+            }
+        }
+        let initial_histories = aggregator.history_snapshot();
         let (server_tx, _) = broadcast::channel(32);
 
         Arc::new(Self {
             config_path,
+            history_path,
+            last_history_save: Mutex::new(None),
+            history_dirty: AtomicBool::new(false),
             config: RwLock::new(config),
-            aggregator: Mutex::new(DeviceAggregator::new()),
+            aggregator: Mutex::new(aggregator),
             devices: RwLock::new(Vec::new()),
             diagnostics: RwLock::new(DiagnosticSnapshot::default()),
-            histories: RwLock::new(HashMap::new()),
+            histories: RwLock::new(initial_histories),
             update: RwLock::new(None),
             hud_child: Mutex::new(None),
             ipc_port: Mutex::new(0),
@@ -317,7 +345,68 @@ impl DaemonBackend {
         }
     }
 
+    fn save_history_if_needed(&self, force: bool) {
+        if !self.history_dirty.load(Ordering::Relaxed) {
+            return;
+        }
+        if !force {
+            let Ok(last) = self.last_history_save.lock() else {
+                return;
+            };
+            if let Some(prev) = *last {
+                if prev.elapsed().as_secs() < HISTORY_SAVE_THROTTLE_SECS {
+                    return;
+                }
+            }
+        }
+        let exported = {
+            let Ok(agg) = self.aggregator.lock() else {
+                return;
+            };
+            agg.export_history()
+        };
+        if let Some(parent) = self.history_path.parent() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                warn!("Failed to create history dir: {err}");
+                return;
+            }
+        }
+        let json = match serde_json::to_string(&exported) {
+            Ok(s) => s,
+            Err(err) => {
+                warn!("Failed to serialize battery history: {err}");
+                return;
+            }
+        };
+        let tmp_path = self.history_path.with_extension("json.tmp");
+        let write_ok = match std::fs::write(&tmp_path, &json) {
+            Ok(()) => match std::fs::rename(&tmp_path, &self.history_path) {
+                Ok(()) => true,
+                Err(_) => {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    std::fs::write(&self.history_path, &json).is_ok()
+                }
+            },
+            Err(err) => {
+                warn!("Failed to write temp history file: {err}");
+                false
+            }
+        };
+        if write_ok {
+            self.history_dirty.store(false, Ordering::Relaxed);
+            if let Ok(mut last) = self.last_history_save.lock() {
+                *last = Some(Instant::now());
+            }
+        } else {
+            warn!(
+                "Failed to persist battery history to {}",
+                self.history_path.display()
+            );
+        }
+    }
+
     pub fn quit_all(&self) {
+        self.save_history_if_needed(true);
         self.hide_hud();
         let _ = std::fs::remove_file(daemon_port_file());
         std::process::exit(0);
@@ -449,12 +538,19 @@ impl DaemonBackend {
             return self.snapshot();
         }
 
-        let ((devices, alerts), agg_histories) = {
+        let ((devices, alerts), agg_histories, agg_dirty) = {
             let mut agg = self.aggregator.lock().unwrap();
             let res = agg.ingest_at(raw, &cfg, now);
             let hist = agg.history_snapshot();
-            (res, hist)
+            let dirty = agg.take_history_dirty();
+            (res, hist, dirty)
         };
+        if agg_dirty {
+            self.history_dirty.store(true, Ordering::Relaxed);
+        }
+        if force_real || !cfg.demo_mode {
+            self.save_history_if_needed(false);
+        }
 
         let histories = if !force_real && cfg.demo_mode {
             let mut demo_map = HashMap::new();

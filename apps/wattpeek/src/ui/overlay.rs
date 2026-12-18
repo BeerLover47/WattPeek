@@ -5,7 +5,7 @@ use super::WattPeekApp;
 use crate::i18n;
 use battmon_core::{AppConfig, ChargingState, DeviceBattery, OverlayPosition};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, RichText, Sense, Stroke, Vec2,
+    self, Color32, CornerRadius, Frame, Margin, Pos2, RichText, Sense, Stroke, Vec2,
     ViewportCommand,
 };
 
@@ -170,7 +170,10 @@ impl WattPeekApp {
         self.show_close_modal = false;
         ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(120.0, 36.0)));
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(
+            crate::MINI_MIN_WIDTH,
+            26.0,
+        )));
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
             self.last_mini_width,
             crate::MINI_HEIGHT,
@@ -234,28 +237,49 @@ impl WattPeekApp {
         self.pending_passthrough_frames = 0;
         ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+        let [hud_w, hud_h] = self
+            .client
+            .snapshot()
+            .config
+            .clamped_hud_size()
+            .unwrap_or([crate::HUD_WIDTH, crate::HUD_HEIGHT]);
         let mon = ctx
             .input(|i| i.viewport().monitor_size)
             .unwrap_or(Vec2::new(1920.0, 1080.0));
         let safe_pos = match self.saved_hud_pos {
             Some(pos) => Pos2::new(
-                pos.x
-                    .clamp(20.0, (mon.x - crate::HUD_WIDTH - 20.0).max(20.0)),
-                pos.y
-                    .clamp(20.0, (mon.y - crate::HUD_HEIGHT - 60.0).max(20.0)),
+                pos.x.clamp(20.0, (mon.x - hud_w - 20.0).max(20.0)),
+                pos.y.clamp(20.0, (mon.y - hud_h - 60.0).max(20.0)),
             ),
             None => Pos2::new(
-                ((mon.x - crate::HUD_WIDTH) * 0.5).max(20.0),
-                ((mon.y - crate::HUD_HEIGHT) * 0.5).max(20.0),
+                ((mon.x - hud_w) * 0.5).max(20.0),
+                ((mon.y - hud_h) * 0.5).max(20.0),
             ),
         };
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(safe_pos));
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-            crate::HUD_WIDTH,
-            crate::HUD_HEIGHT,
-        )));
+        Self::apply_hud_window_size(ctx, Some([hud_w, hud_h]));
         apply_win32_window_mode(false, false, true, 255);
         ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    /// Applies the full-HUD min/max size limits and resizes the window to `size`
+    /// (clamped; `None` = default HUD size). Sizes are in egui points (zoom-aware).
+    pub(super) fn apply_hud_window_size(ctx: &egui::Context, size: Option<[f32; 2]>) {
+        use battmon_core::config::{
+            clamp_hud_size, HUD_MAX_HEIGHT, HUD_MAX_WIDTH, HUD_MIN_HEIGHT, HUD_MIN_WIDTH,
+        };
+        let [w, h] = size
+            .and_then(clamp_hud_size)
+            .unwrap_or([crate::HUD_WIDTH, crate::HUD_HEIGHT]);
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(
+            HUD_MIN_WIDTH,
+            HUD_MIN_HEIGHT,
+        )));
+        ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::new(
+            HUD_MAX_WIDTH,
+            HUD_MAX_HEIGHT,
+        )));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(w, h)));
     }
 
     pub(super) fn render_mini_bar(
@@ -271,18 +295,64 @@ impl WattPeekApp {
             .iter()
             .filter(|d| !d.hidden && !d.sleeping)
             .collect();
-        let shown = visible.len().min(5);
-        let extra = visible.len().saturating_sub(5);
+        let shown = visible.len().min(6);
+        let extra = visible.len().saturating_sub(6);
 
-        let lock_btn_w = if self.mini_repositioning { 28.0 } else { 0.0 };
-        let target_w = if shown == 0 {
-            crate::MINI_MIN_WIDTH + lock_btn_w
+        let item_texts: Vec<String> = visible
+            .iter()
+            .take(6)
+            .map(|dev| match dev.percent {
+                Some(v) if dev.charging == ChargingState::Charging => format!("{v}%⚡"),
+                Some(v) => format!("{v}%"),
+                None => "--%".to_string(),
+            })
+            .collect();
+
+        let item_spacing = 5.0_f32;
+        let icon_sz = 14.0_f32;
+        let icon_text_gap = 3.0_f32;
+        let lock_btn_sz = 20.0_f32;
+
+        let content_w: f32 = ctx.fonts(|fonts| {
+            let pct_font = egui::FontId::proportional(12.0);
+            let muted_font = egui::FontId::proportional(11.0);
+            if item_texts.is_empty() {
+                fonts
+                    .layout_no_wrap(i18n::mini_empty(lang).to_string(), muted_font, pal.muted)
+                    .size()
+                    .x
+            } else {
+                let mut w = 0.0_f32;
+                for (idx, txt) in item_texts.iter().enumerate() {
+                    if idx > 0 {
+                        // item_spacing + 1px separator + item_spacing
+                        w += item_spacing * 2.0 + 1.0;
+                    }
+                    let tw = fonts
+                        .layout_no_wrap(txt.clone(), pct_font.clone(), pal.text)
+                        .size()
+                        .x;
+                    w += icon_sz + icon_text_gap + tw;
+                }
+                if extra > 0 {
+                    let ew = fonts
+                        .layout_no_wrap(format!("+{extra}"), muted_font, pal.muted)
+                        .size()
+                        .x;
+                    w += item_spacing + ew.ceil();
+                }
+                w
+            }
+        });
+
+        let lock_w = if self.mini_repositioning {
+            item_spacing + lock_btn_sz
         } else {
-            let extra_w = if extra > 0 { 22.0 } else { 0.0 };
-            let seps_w = shown.saturating_sub(1) as f32 * 13.0;
-            (26.0 + shown as f32 * 54.0 + seps_w + extra_w + lock_btn_w)
-                .clamp(crate::MINI_MIN_WIDTH, crate::MINI_MAX_WIDTH)
+            0.0
         };
+        // 8px left/right inner margin (16px)
+        let target_w =
+            (16.0 + content_w.ceil() + lock_w).clamp(crate::MINI_MIN_WIDTH, crate::MINI_MAX_WIDTH);
 
         let actual_size = ctx.screen_rect().size();
         let size_mismatch = (actual_size.y - crate::MINI_HEIGHT).abs() > 2.0
@@ -290,7 +360,10 @@ impl WattPeekApp {
         let size_changed = (target_w - self.last_mini_width).abs() > 1.0 || size_mismatch;
         if size_changed {
             self.last_mini_width = target_w;
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(120.0, 36.0)));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(
+                crate::MINI_MIN_WIDTH,
+                26.0,
+            )));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
                 target_w,
                 crate::MINI_HEIGHT,
@@ -347,14 +420,17 @@ impl WattPeekApp {
         let border_stroke = if self.mini_repositioning {
             Stroke::new(1.5_f32, pal.primary)
         } else {
-            Stroke::new(1.0_f32, pal.border)
+            Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(pal.border.r(), pal.border.g(), pal.border.b(), 80),
+            )
         };
 
         let frame = Frame::NONE
             .fill(pal.shell)
             .stroke(border_stroke)
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::symmetric(10, 6));
+            .corner_radius(CornerRadius::same(9))
+            .inner_margin(Margin::symmetric(8, 3));
 
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             if self.mini_repositioning {
@@ -366,19 +442,24 @@ impl WattPeekApp {
             }
 
             ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = item_spacing;
 
                 if visible.is_empty() {
                     ui.label(
                         RichText::new(i18n::mini_empty(lang))
-                            .size(11.5)
+                            .size(11.0)
                             .color(pal.muted),
                     );
                 } else {
-                    for (idx, dev) in visible.iter().take(5).enumerate() {
+                    for (idx, (dev, pct_text)) in visible
+                        .iter()
+                        .take(shown)
+                        .zip(item_texts.iter())
+                        .enumerate()
+                    {
                         if idx > 0 {
                             let (sep_rect, _) =
-                                ui.allocate_exact_size(Vec2::new(1.0, 14.0), Sense::hover());
+                                ui.allocate_exact_size(Vec2::new(1.0, 12.0), Sense::hover());
                             ui.painter().rect_filled(
                                 sep_rect,
                                 CornerRadius::ZERO,
@@ -386,7 +467,7 @@ impl WattPeekApp {
                                     pal.border.r(),
                                     pal.border.g(),
                                     pal.border.b(),
-                                    180,
+                                    160,
                                 ),
                             );
                         }
@@ -399,32 +480,25 @@ impl WattPeekApp {
                         };
 
                         ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().item_spacing.x = icon_text_gap;
                             let (icon_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                                ui.allocate_exact_size(Vec2::splat(icon_sz), Sense::hover());
                             draw_category_icon_scaled(
                                 ui.painter(),
                                 icon_rect,
                                 dev.category,
                                 icon_col,
                                 pal.shell,
-                                0.72_f32,
+                                0.64_f32,
                             );
 
-                            let pct_text = match dev.percent {
-                                Some(v) if dev.charging == ChargingState::Charging => {
-                                    format!("{v}%⚡")
-                                }
-                                Some(v) => format!("{v}%"),
-                                None => "--%".to_string(),
-                            };
-                            ui.label(RichText::new(pct_text).size(12.5).strong().color(accent));
+                            ui.label(RichText::new(pct_text).size(12.0).strong().color(accent));
                         });
                     }
                     if extra > 0 {
                         ui.label(
                             RichText::new(format!("+{extra}"))
-                                .size(10.5)
+                                .size(11.0)
                                 .color(pal.muted),
                         );
                     }
@@ -432,24 +506,22 @@ impl WattPeekApp {
 
                 if self.mini_repositioning {
                     let lock_style = LayoutStyle {
-                        icon_btn_size: 22.0,
-                        btn_height: 22.0,
+                        icon_btn_size: lock_btn_sz,
+                        btn_height: lock_btn_sz,
                         ..style
                     };
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if header_icon_button(
-                            ui,
-                            pal,
-                            lock_style,
-                            HeaderIcon::Check,
-                            true,
-                            i18n::overlay_lock_tooltip(lang),
-                        )
-                        .clicked()
-                        {
-                            self.lock_mini_position(ctx);
-                        }
-                    });
+                    if header_icon_button(
+                        ui,
+                        pal,
+                        lock_style,
+                        HeaderIcon::Check,
+                        true,
+                        i18n::overlay_lock_tooltip(lang),
+                    )
+                    .clicked()
+                    {
+                        self.lock_mini_position(ctx);
+                    }
                 }
             });
         });

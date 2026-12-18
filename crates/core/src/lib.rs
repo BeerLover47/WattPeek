@@ -5,7 +5,7 @@ pub mod mock;
 pub mod model;
 pub mod provider;
 
-pub use aggregator::DeviceAggregator;
+pub use aggregator::{analyze_discharge, DeviceAggregator, DischargeStats};
 pub use config::{AppConfig, OverlayPosition, TaskbarPosition, UiLanguage, UiLayout, UiTheme};
 pub use hotkey::{HotkeyKey, HotkeySpec};
 pub use mock::{demo_history, MockProvider};

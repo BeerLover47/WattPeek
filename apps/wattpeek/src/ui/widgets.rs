@@ -125,6 +125,47 @@ pub(super) fn header_icon_button(
         .on_hover_text(tooltip)
 }
 
+/// Narrow (~12px) dropdown chevron segment attached to a header icon button.
+#[cfg(target_os = "windows")]
+pub(super) fn header_chevron_button(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    style: LayoutStyle,
+    open: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let size = Vec2::new(12.0, style.icon_btn_size);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let p = ui.painter_at(rect);
+    let rad = CornerRadius::same(style.control_radius.min(6));
+    if open || resp.hovered() {
+        p.rect_filled(rect, rad, pal.btn_hover);
+    }
+    let fg = if open || resp.hovered() {
+        pal.text
+    } else {
+        pal.muted
+    };
+    let c = rect.center();
+    let (hw, hh) = (3.2_f32, 2.2_f32);
+    let pts = if open {
+        vec![
+            Pos2::new(c.x - hw, c.y + hh * 0.5),
+            Pos2::new(c.x + hw, c.y + hh * 0.5),
+            Pos2::new(c.x, c.y - hh * 1.1),
+        ]
+    } else {
+        vec![
+            Pos2::new(c.x - hw, c.y - hh * 0.5),
+            Pos2::new(c.x + hw, c.y - hh * 0.5),
+            Pos2::new(c.x, c.y + hh * 1.1),
+        ]
+    };
+    p.add(egui::Shape::convex_polygon(pts, fg, Stroke::NONE));
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ButtonColors {
     pub(super) bg: Color32,
@@ -160,7 +201,7 @@ pub(super) fn action_pill_button(
     colors: ButtonColors,
     width: Option<f32>,
 ) -> egui::Response {
-    let font_size = if style.compact_spacing { 11.0 } else { 11.5 };
+    let font_size = if style.compact_spacing { 11.5 } else { 12.5 };
     let font = if style.use_mono_labels {
         egui::FontId::monospace(font_size)
     } else {
@@ -224,7 +265,7 @@ pub(super) fn toggle_switch(
     value: &mut bool,
 ) -> bool {
     let mut changed = false;
-    let label_size = if style.compact_spacing { 11.5 } else { 12.0 };
+    let label_size = if style.compact_spacing { 12.0 } else { 13.0 };
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(label_size).color(pal.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -283,7 +324,39 @@ pub(super) fn toggle_switch(
     changed
 }
 
-pub(crate) fn sparkline_points(history: &[(u64, u8)], rect: egui::Rect) -> Vec<egui::Pos2> {
+pub(crate) fn sparkline_y_bounds(history: &[(u64, u8)]) -> (u8, u8) {
+    if history.is_empty() {
+        return (0, 100);
+    }
+    let (min_p, max_p) = history.iter().fold((100_u8, 0_u8), |(lo, hi), &(_, p)| {
+        let p = p.min(100);
+        (lo.min(p), hi.max(p))
+    });
+    let mut lo = min_p.saturating_sub(5);
+    let mut hi = max_p.saturating_add(5).min(100);
+    if hi.saturating_sub(lo) < 15 {
+        let deficit = 15 - hi.saturating_sub(lo);
+        let add_lo = deficit / 2;
+        let add_hi = deficit - add_lo;
+        lo = lo.saturating_sub(add_lo);
+        hi = hi.saturating_add(add_hi).min(100);
+        if hi.saturating_sub(lo) < 15 {
+            if hi == 100 {
+                lo = 100_u8.saturating_sub(15);
+            } else if lo == 0 {
+                hi = 15;
+            }
+        }
+    }
+    (lo, hi)
+}
+
+pub(crate) fn sparkline_points_scaled(
+    history: &[(u64, u8)],
+    rect: egui::Rect,
+    y_min: u8,
+    y_max: u8,
+) -> Vec<egui::Pos2> {
     if history.is_empty() {
         return Vec::new();
     }
@@ -302,6 +375,7 @@ pub(crate) fn sparkline_points(history: &[(u64, u8)], rect: egui::Rect) -> Vec<e
     let single_x = history.len() == 1 || max_ts == min_ts;
     let ts_span = (max_ts - min_ts) as f64;
     let height = rect.height();
+    let y_span = f32::from(y_max.saturating_sub(y_min).max(1));
 
     history
         .iter()
@@ -312,30 +386,37 @@ pub(crate) fn sparkline_points(history: &[(u64, u8)], rect: egui::Rect) -> Vec<e
                 let t = ((ts - min_ts) as f64 / ts_span) as f32;
                 rect.left() + t * rect.width()
             };
-            let clamped = pct.min(100) as f32;
-            let y = rect.bottom() - (clamped / 100.0) * height;
+            let clamped = f32::from(pct.min(100));
+            let norm = ((clamped - f32::from(y_min)) / y_span).clamp(0.0, 1.0);
+            let y = rect.bottom() - norm * height;
             Pos2::new(x, y)
         })
         .collect()
 }
 
-pub(super) fn draw_sparkline(
+#[cfg(test)]
+pub(crate) fn sparkline_points(history: &[(u64, u8)], rect: egui::Rect) -> Vec<egui::Pos2> {
+    let (y_min, y_max) = sparkline_y_bounds(history);
+    sparkline_points_scaled(history, rect, y_min, y_max)
+}
+
+pub(super) fn draw_sparkline_interactive(
     ui: &mut egui::Ui,
     history: &[(u64, u8)],
     accent: Color32,
     pal: &ThemePalette,
-) {
+) -> Option<(u64, u8)> {
     let width = ui.available_width().max(60.0);
-    let height = 40.0_f32;
-    let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let plot_rect = outer_rect.shrink2(Vec2::new(2.0, 3.0));
+    let height = 54.0_f32;
+    let (outer_rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let plot_rect = outer_rect.shrink2(Vec2::new(2.0, 4.0));
     let p = ui.painter_at(outer_rect);
 
     let grid_color = Color32::from_rgba_unmultiplied(
         pal.border.r(),
         pal.border.g(),
         pal.border.b(),
-        if pal.is_light { 150 } else { 110 },
+        if pal.is_light { 140 } else { 95 },
     );
     let grid_stroke = Stroke::new(1.0_f32, grid_color);
     for y in [plot_rect.top(), plot_rect.center().y, plot_rect.bottom()] {
@@ -348,27 +429,123 @@ pub(super) fn draw_sparkline(
         );
     }
 
-    let points = sparkline_points(history, plot_rect);
+    let (y_min, y_max) = sparkline_y_bounds(history);
+    let points = sparkline_points_scaled(history, plot_rect, y_min, y_max);
+
     match points.len() {
         0 => {}
         1 => {
             p.circle_filled(points[0], 3.0_f32, accent);
         }
         _ => {
+            // Subtle translucent area fill beneath the curve.
+            let fill_col = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 28);
+            let mut mesh = egui::Mesh::default();
+            for pair in points.windows(2) {
+                let a = pair[0];
+                let b = pair[1];
+                let base = mesh.vertices.len() as u32;
+                mesh.colored_vertex(a, fill_col);
+                mesh.colored_vertex(b, fill_col);
+                mesh.colored_vertex(Pos2::new(b.x, plot_rect.bottom()), fill_col);
+                mesh.colored_vertex(Pos2::new(a.x, plot_rect.bottom()), fill_col);
+                mesh.add_triangle(base, base + 1, base + 2);
+                mesh.add_triangle(base, base + 2, base + 3);
+            }
+            p.add(egui::Shape::mesh(mesh));
+
             let last = *points.last().unwrap();
-            p.add(egui::Shape::line(points, Stroke::new(2.0_f32, accent)));
+            p.add(egui::Shape::line(
+                points.clone(),
+                Stroke::new(1.8_f32, accent),
+            ));
             p.circle_filled(last, 2.5_f32, accent);
         }
     }
+
+    // Tiny corner Y-axis bounds labels.
+    if !history.is_empty() {
+        let label_col = Color32::from_rgba_unmultiplied(
+            pal.muted.r(),
+            pal.muted.g(),
+            pal.muted.b(),
+            if pal.is_light { 190 } else { 155 },
+        );
+        let label_font = egui::FontId::proportional(9.0);
+        p.text(
+            Pos2::new(plot_rect.left() + 2.0, plot_rect.top() + 1.0),
+            egui::Align2::LEFT_TOP,
+            format!("{y_max}%"),
+            label_font.clone(),
+            label_col,
+        );
+        p.text(
+            Pos2::new(plot_rect.left() + 2.0, plot_rect.bottom() - 1.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{y_min}%"),
+            label_font,
+            label_col,
+        );
+    }
+
+    // Interactive hover readout: snap to nearest point by X.
+    if resp.hovered() && !points.is_empty() {
+        if let Some(hover_pos) = resp.hover_pos() {
+            let mut best_idx = 0_usize;
+            let mut best_dx = f32::INFINITY;
+            for (idx, pt) in points.iter().enumerate() {
+                let dx = (pt.x - hover_pos.x).abs();
+                if dx < best_dx {
+                    best_dx = dx;
+                    best_idx = idx;
+                }
+            }
+            let pt = points[best_idx];
+            let hairline_col =
+                Color32::from_rgba_unmultiplied(pal.muted.r(), pal.muted.g(), pal.muted.b(), 130);
+            p.line_segment(
+                [
+                    Pos2::new(pt.x, plot_rect.top()),
+                    Pos2::new(pt.x, plot_rect.bottom()),
+                ],
+                Stroke::new(1.0_f32, hairline_col),
+            );
+            let halo_col = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 72);
+            p.circle_filled(pt, 4.8_f32, halo_col);
+            p.circle_filled(pt, 3.0_f32, accent);
+            p.circle_filled(pt, 1.3_f32, pal.card);
+            return Some(history[best_idx]);
+        }
+    }
+
+    None
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sparkline_points;
+    use super::{sparkline_points, sparkline_y_bounds};
     use eframe::egui::{Pos2, Rect};
 
     fn test_rect() -> Rect {
         Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(110.0, 60.0))
+    }
+
+    #[test]
+    fn sparkline_y_bounds_auto_scales_with_minimum_span() {
+        assert_eq!(sparkline_y_bounds(&[]), (0, 100));
+        // Small 2% drop (36 -> 34) expands to at least 15 percentage points.
+        let (lo, hi) = sparkline_y_bounds(&[(100, 36), (200, 34)]);
+        assert!(hi - lo >= 15);
+        assert!(lo <= 34 && hi >= 36);
+        assert_eq!((lo, hi), (28, 43));
+
+        // Near 100% clamps upper bound to 100 and keeps 15-point span.
+        assert_eq!(sparkline_y_bounds(&[(100, 100), (200, 99)]), (85, 100));
+        // Near 0% clamps lower bound to 0 and keeps 15-point span.
+        assert_eq!(sparkline_y_bounds(&[(100, 1), (200, 0)]), (0, 15));
+        // Wide range pads by 5% on each side within 0..=100.
+        assert_eq!(sparkline_y_bounds(&[(100, 20), (200, 80)]), (15, 85));
+        assert_eq!(sparkline_y_bounds(&[(100, 0), (200, 100)]), (0, 100));
     }
 
     #[test]
@@ -380,21 +557,23 @@ mod tests {
     #[test]
     fn sparkline_points_single_centered() {
         let rect = test_rect();
-        for (pct, expected_y) in [
-            (0_u8, rect.bottom()),
-            (50_u8, rect.center().y),
-            (100_u8, rect.top()),
-        ] {
+        for pct in [0_u8, 50, 100] {
             let pts = sparkline_points(&[(1_700_000_000, pct)], rect);
             assert_eq!(pts.len(), 1);
             assert!((pts[0].x - rect.center().x).abs() < 1e-4);
-            assert!((pts[0].y - expected_y).abs() < 1e-4);
+            assert!(pts[0].y >= rect.top() - 1e-4 && pts[0].y <= rect.bottom() + 1e-4);
         }
+        // 0% sits at bottom, 100% sits at top.
+        let low = sparkline_points(&[(10, 0)], rect);
+        assert!((low[0].y - rect.bottom()).abs() < 1e-4);
+        let high = sparkline_points(&[(10, 100)], rect);
+        assert!((high[0].y - rect.top()).abs() < 1e-4);
     }
 
     #[test]
-    fn sparkline_points_multiple_with_timestamps_and_levels() {
+    fn sparkline_points_multiple_with_timestamps_and_auto_scale() {
         let rect = test_rect();
+        // Full 0..=100 range keeps exact 0..100 mapping.
         let pts = sparkline_points(&[(100, 100), (150, 50), (200, 0)], rect);
         assert_eq!(pts.len(), 3);
         assert!((pts[0].x - rect.left()).abs() < 1e-4);
@@ -404,9 +583,15 @@ mod tests {
         assert!((pts[2].x - rect.right()).abs() < 1e-4);
         assert!((pts[2].y - rect.bottom()).abs() < 1e-4);
 
-        let non_uniform = sparkline_points(&[(100, 75), (125, 25), (200, 0)], rect);
-        assert!((non_uniform[1].x - (rect.left() + 0.25 * rect.width())).abs() < 1e-4);
-        assert!((non_uniform[1].y - (rect.bottom() - 0.25 * rect.height())).abs() < 1e-4);
+        // Small 36% -> 34% drop has a clearly visible vertical slope (> 10% of plot height).
+        let subtle = sparkline_points(&[(100, 36), (200, 34)], rect);
+        assert!((subtle[0].x - rect.left()).abs() < 1e-4);
+        assert!((subtle[1].x - rect.right()).abs() < 1e-4);
+        let dy = subtle[1].y - subtle[0].y;
+        assert!(
+            dy > rect.height() * 0.1,
+            "expected visible slope, got dy={dy}"
+        );
     }
 
     #[test]
@@ -440,7 +625,6 @@ mod tests {
         assert!((unsorted[1].x - rect.left()).abs() < 1e-4);
         assert!((unsorted[1].y - rect.top()).abs() < 1e-4);
         assert!((unsorted[2].x - rect.center().x).abs() < 1e-4);
-        assert!((unsorted[2].y - rect.center().y).abs() < 1e-4);
         for pt in &unsorted {
             assert!(pt.x.is_finite() && pt.y.is_finite());
             assert!(pt.x >= rect.left() - 1e-4 && pt.x <= rect.right() + 1e-4);

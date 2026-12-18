@@ -9,22 +9,6 @@ fn tr(lang: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
 }
 
 // Header
-pub fn demo_on(lang: UiLanguage) -> &'static str {
-    tr(lang, "Demo: On", "Демо: Вкл")
-}
-
-pub fn demo_off(lang: UiLanguage) -> &'static str {
-    tr(lang, "Demo: Off", "Демо: Выкл")
-}
-
-pub fn demo_tooltip(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "Sample devices to preview the interface without real hardware",
-        "Тестовые устройства для просмотра интерфейса без реальных гаджетов",
-    )
-}
-
 pub fn tooltip_close(lang: UiLanguage) -> &'static str {
     tr(lang, "Minimize or exit", "Свернуть или закрыть")
 }
@@ -35,6 +19,40 @@ pub fn tooltip_settings(lang: UiLanguage) -> &'static str {
 
 pub fn tooltip_refresh(lang: UiLanguage) -> &'static str {
     tr(lang, "Refresh devices", "Обновить устройства")
+}
+
+pub fn refresh_button(lang: UiLanguage) -> &'static str {
+    tr(lang, "Refresh", "Обновить")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn tooltip_mini_bar_position(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Mini-bar position (right-click the icon also works)",
+        "Позиция мини-полоски (или ПКМ по иконке)",
+    )
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn mini_bar_anchor_title(lang: UiLanguage) -> &'static str {
+    tr(lang, "Mini-bar position", "Позиция мини-полоски")
+}
+
+pub fn ui_scale_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "UI scale", "Масштаб")
+}
+
+pub fn reset_window_size(lang: UiLanguage) -> &'static str {
+    tr(lang, "Reset window size", "Сбросить размер окна")
+}
+
+pub fn resize_hint(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Drag window edges or corners to resize",
+        "Размер окна меняется перетаскиванием краёв и углов",
+    )
 }
 
 pub fn back_button(lang: UiLanguage) -> &'static str {
@@ -55,26 +73,8 @@ pub fn mini_empty(lang: UiLanguage) -> &'static str {
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub fn overlay_section_header(lang: UiLanguage, mono: bool) -> &'static str {
-    if mono {
-        tr(lang, "MINI-BAR OVERLAY", "МИНИ-ПОЛОСКА (ОВЕРЛЕЙ)")
-    } else {
-        tr(
-            lang,
-            "Mini-bar overlay position",
-            "Позиция мини-полоски (оверлей)",
-        )
-    }
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn overlay_move_manually(lang: UiLanguage) -> &'static str {
     tr(lang, "Move manually", "Переместить вручную")
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub fn overlay_launch(lang: UiLanguage) -> &'static str {
-    tr(lang, "Launch overlay", "Включить оверлей")
 }
 
 pub fn overlay_lock_tooltip(lang: UiLanguage) -> &'static str {
@@ -82,15 +82,6 @@ pub fn overlay_lock_tooltip(lang: UiLanguage) -> &'static str {
         lang,
         "Lock position & enable click-through (Enter)",
         "Зафиксировать позицию и пропуск мыши (Enter)",
-    )
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub fn overlay_hint(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "Passes mouse clicks through (safe in games). Click WattPeek in tray to restore the HUD.",
-        "Пропускает клики мыши (не мешает в играх). Чтобы вернуть окно — кликните по WattPeek в трее.",
     )
 }
 
@@ -152,11 +143,15 @@ pub fn taskbar_drag_hint(lang: UiLanguage) -> &'static str {
 }
 
 pub fn dev_mode(lang: UiLanguage) -> &'static str {
-    tr(lang, "Developer mode", "Режим разработчика")
+    tr(lang, "Advanced", "Расширенные")
 }
 
 pub fn dev_section_header(lang: UiLanguage) -> &'static str {
-    tr(lang, "SETTINGS & EXPERIMENTS", "НАСТРОЙКИ И ЭКСПЕРИМЕНТЫ")
+    tr(lang, "ADVANCED", "РАСШИРЕННЫЕ")
+}
+
+pub fn demo_mode_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "Demo mode", "Демо-режим")
 }
 
 pub fn theme_label(lang: UiLanguage) -> &'static str {
@@ -274,17 +269,9 @@ pub fn empty_devices_title(lang: UiLanguage) -> &'static str {
 pub fn empty_devices_hint(lang: UiLanguage) -> &'static str {
     tr(
         lang,
-        "Connect headphones, a mouse, or a keyboard,\nor enable demo mode in the header.",
-        "Подключите наушники, мышь или клавиатуру,\nлибо включите демо-режим в шапке.",
+        "Connect headphones, a mouse, or a keyboard,\nthen click Refresh.",
+        "Подключите наушники, мышь или клавиатуру\nи нажмите «Обновить».",
     )
-}
-
-pub fn enable_demo_mode(lang: UiLanguage) -> &'static str {
-    tr(lang, "Enable demo mode", "Включить демо-режим")
-}
-
-pub fn disable_demo_mode(lang: UiLanguage) -> &'static str {
-    tr(lang, "Disable demo mode", "Выключить демо-режим")
 }
 
 pub fn connection_label(kind: ConnectionKind, lang: UiLanguage) -> &'static str {
@@ -302,11 +289,16 @@ pub fn ctx_hide_device(lang: UiLanguage) -> &'static str {
 }
 
 // Footer
-pub fn footer_devices_count(lang: UiLanguage, count: usize, dev_mode: bool) -> String {
-    let mode_tag = if dev_mode { " · DEV" } else { "" };
+pub fn footer_devices_count(lang: UiLanguage, count: usize, demo_mode: bool) -> String {
     match lang {
-        UiLanguage::En => format!("Devices: {count}{mode_tag}"),
-        UiLanguage::Ru => format!("Устройств: {count}{mode_tag}"),
+        UiLanguage::En => {
+            let tag = if demo_mode { " · DEMO" } else { "" };
+            format!("Devices: {count}{tag}")
+        }
+        UiLanguage::Ru => {
+            let tag = if demo_mode { " · ДЕМО" } else { "" };
+            format!("Устройств: {count}{tag}")
+        }
     }
 }
 
@@ -442,8 +434,8 @@ pub fn shortcut_label(lang: UiLanguage) -> &'static str {
     tr(lang, "Shortcut", "Комбинация")
 }
 
-pub fn invalid_shortcut(lang: UiLanguage) -> &'static str {
-    tr(lang, "Invalid shortcut", "Неверная комбинация")
+pub fn press_keys_hint(lang: UiLanguage) -> &'static str {
+    tr(lang, "Press keys…", "Нажмите клавиши…")
 }
 
 pub fn hotkey_linux_hint(lang: UiLanguage) -> &'static str {
@@ -473,15 +465,72 @@ pub fn collecting_data(lang: UiLanguage) -> &'static str {
     tr(lang, "Collecting data…", "Сбор данных…")
 }
 
-pub fn approx_hours_left(lang: UiLanguage, hours: f32) -> String {
-    match lang {
-        UiLanguage::En => format!("≈ {hours:.1} h left"),
-        UiLanguage::Ru => format!("≈ {hours:.1} ч осталось"),
+pub fn history_window_24h(lang: UiLanguage) -> &'static str {
+    tr(lang, "24h", "24ч")
+}
+
+pub fn history_window_7d(lang: UiLanguage) -> &'static str {
+    tr(lang, "7d", "7д")
+}
+
+pub fn discharge_rate_summary(lang: UiLanguage, rate: f32, hours_left: Option<f32>) -> String {
+    match (lang, hours_left) {
+        (UiLanguage::En, Some(hours)) => format!("-{rate:.1}%/h · ≈ {hours:.1} h"),
+        (UiLanguage::En, None) => format!("-{rate:.1}%/h"),
+        (UiLanguage::Ru, Some(hours)) => format!("-{rate:.1}%/ч · ≈ {hours:.1} ч"),
+        (UiLanguage::Ru, None) => format!("-{rate:.1}%/ч"),
     }
 }
 
-pub fn discharge_history(lang: UiLanguage) -> &'static str {
-    tr(lang, "Discharge history", "История разряда")
+pub fn hover_time_ago(lang: UiLanguage, elapsed_secs: u64) -> String {
+    match lang {
+        UiLanguage::En => {
+            if elapsed_secs < 60 {
+                "just now".into()
+            } else if elapsed_secs < 3_600 {
+                format!("{}m ago", elapsed_secs / 60)
+            } else if elapsed_secs < 86_400 {
+                let h = elapsed_secs / 3_600;
+                let m = (elapsed_secs % 3_600) / 60;
+                if m == 0 {
+                    format!("{h}h ago")
+                } else {
+                    format!("{h}h {m}m ago")
+                }
+            } else {
+                let d = elapsed_secs / 86_400;
+                let h = (elapsed_secs % 86_400) / 3_600;
+                if h == 0 {
+                    format!("{d}d ago")
+                } else {
+                    format!("{d}d {h}h ago")
+                }
+            }
+        }
+        UiLanguage::Ru => {
+            if elapsed_secs < 60 {
+                "только что".into()
+            } else if elapsed_secs < 3_600 {
+                format!("{}м назад", elapsed_secs / 60)
+            } else if elapsed_secs < 86_400 {
+                let h = elapsed_secs / 3_600;
+                let m = (elapsed_secs % 3_600) / 60;
+                if m == 0 {
+                    format!("{h}ч назад")
+                } else {
+                    format!("{h}ч {m}м назад")
+                }
+            } else {
+                let d = elapsed_secs / 86_400;
+                let h = (elapsed_secs % 86_400) / 3_600;
+                if h == 0 {
+                    format!("{d}д назад")
+                } else {
+                    format!("{d}д {h}ч назад")
+                }
+            }
+        }
+    }
 }
 
 pub fn esc_hide_to_tray(lang: UiLanguage) -> &'static str {

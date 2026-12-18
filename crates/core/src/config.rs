@@ -198,6 +198,38 @@ pub struct AppConfig {
     pub hotkey: String,
     pub check_updates: bool,
     pub hidden_devices: HashSet<String>,
+    /// Saved HUD window inner size `[width, height]` (None = default size).
+    pub hud_size: Option<[f32; 2]>,
+    /// UI zoom factor (1.0 = 100%).
+    pub ui_scale: f32,
+}
+
+pub const HUD_MIN_WIDTH: f32 = 340.0;
+pub const HUD_MAX_WIDTH: f32 = 640.0;
+pub const HUD_MIN_HEIGHT: f32 = 420.0;
+pub const HUD_MAX_HEIGHT: f32 = 960.0;
+pub const UI_SCALE_MIN: f32 = 0.85;
+pub const UI_SCALE_MAX: f32 = 1.5;
+
+/// Clamps a HUD size to the allowed range; returns None for non-finite values.
+pub fn clamp_hud_size(size: [f32; 2]) -> Option<[f32; 2]> {
+    let [w, h] = size;
+    if !w.is_finite() || !h.is_finite() {
+        return None;
+    }
+    Some([
+        w.clamp(HUD_MIN_WIDTH, HUD_MAX_WIDTH),
+        h.clamp(HUD_MIN_HEIGHT, HUD_MAX_HEIGHT),
+    ])
+}
+
+/// Clamps a UI scale factor to the allowed range (non-finite -> 1.0).
+pub fn clamp_ui_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX)
+    } else {
+        1.0
+    }
 }
 
 impl Default for AppConfig {
@@ -227,6 +259,8 @@ impl Default for AppConfig {
             hotkey: "Ctrl+Shift+B".to_string(),
             check_updates: true,
             hidden_devices: HashSet::new(),
+            hud_size: None,
+            ui_scale: 1.0,
         }
     }
 }
@@ -252,7 +286,19 @@ impl AppConfig {
             Ok(spec) => self.hotkey = spec.to_string(),
             Err(_) => self.hotkey = "Ctrl+Shift+B".to_string(),
         }
+        self.hud_size = self.hud_size.and_then(clamp_hud_size);
+        self.ui_scale = clamp_ui_scale(self.ui_scale);
         self
+    }
+
+    /// Saved HUD size clamped to the allowed range, or None if never resized.
+    pub fn clamped_hud_size(&self) -> Option<[f32; 2]> {
+        self.hud_size.and_then(clamp_hud_size)
+    }
+
+    /// UI zoom factor clamped to the allowed range.
+    pub fn clamped_ui_scale(&self) -> f32 {
+        clamp_ui_scale(self.ui_scale)
     }
 
     pub fn effective_poll_secs(&self) -> u64 {
@@ -385,5 +431,55 @@ mod tests {
         )
         .expect("legacy config with removed fields should deserialize cleanly");
         assert_eq!(cfg.poll_interval_secs, 30);
+    }
+
+    #[test]
+    fn legacy_json_without_hud_size_and_ui_scale_uses_defaults() {
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{"poll_interval_secs":30,"mini_position":"bottom_left","check_updates":false}"#,
+        )
+        .expect("legacy config without hud_size/ui_scale");
+        assert_eq!(cfg.hud_size, None);
+        assert_eq!(cfg.ui_scale, 1.0);
+        assert_eq!(cfg.clamped_hud_size(), None);
+        let sanitized = cfg.sanitized();
+        assert_eq!(sanitized.hud_size, None);
+        assert_eq!(sanitized.ui_scale, 1.0);
+    }
+
+    #[test]
+    fn hud_size_and_ui_scale_clamp() {
+        let cfg =
+            serde_json::from_str::<AppConfig>(r#"{"hud_size":[100.0,5000.0],"ui_scale":3.0}"#)
+                .expect("out of range values")
+                .sanitized();
+        assert_eq!(cfg.hud_size, Some([HUD_MIN_WIDTH, HUD_MAX_HEIGHT]));
+        assert_eq!(cfg.ui_scale, UI_SCALE_MAX);
+
+        let low = serde_json::from_str::<AppConfig>(r#"{"hud_size":[9999.0,1.0],"ui_scale":0.1}"#)
+            .expect("out of range values")
+            .sanitized();
+        assert_eq!(low.hud_size, Some([HUD_MAX_WIDTH, HUD_MIN_HEIGHT]));
+        assert_eq!(low.ui_scale, UI_SCALE_MIN);
+
+        let ok = serde_json::from_str::<AppConfig>(r#"{"hud_size":[420.0,700.0],"ui_scale":1.25}"#)
+            .expect("valid values")
+            .sanitized();
+        assert_eq!(ok.hud_size, Some([420.0, 700.0]));
+        assert_eq!(ok.ui_scale, 1.25);
+
+        let non_finite = AppConfig {
+            hud_size: Some([f32::NAN, 500.0]),
+            ui_scale: f32::INFINITY,
+            ..Default::default()
+        };
+        assert_eq!(non_finite.clamped_hud_size(), None);
+        assert_eq!(non_finite.clamped_ui_scale(), 1.0);
+        let non_finite = non_finite.sanitized();
+        assert_eq!(non_finite.hud_size, None);
+        assert_eq!(non_finite.ui_scale, 1.0);
+
+        // Malformed type falls back to full defaults rather than failing silently mid-way.
+        assert!(serde_json::from_str::<AppConfig>(r#"{"hud_size":"big"}"#).is_err());
     }
 }

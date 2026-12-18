@@ -36,7 +36,7 @@
 <br /><br />
 
 <p><strong>Gaming Overlay (Click-Through, Windows)</strong></p>
-<img src="docs/preview-overlay.png" alt="WattPeek Gaming Overlay" />
+<img src="docs/preview-overlay.png" width="460" alt="WattPeek Gaming Overlay" />
 
 <br /><br />
 
@@ -49,14 +49,23 @@
 
 ## Key Features
 
-- **Windows Taskbar Widget** — native transparent widget next to the system tray (`Left` / `Near tray` / `Custom` + direct mouse drag), auto-adapts to dark/light taskbar and hides in fullscreen games.
-- **Click-Through Gaming Overlay (Windows)** — semi-transparent always-on-top strip that passes mouse clicks straight through; 6 screen anchor presets (`↖ ↑ ↗` / `↙ ↓ ↘`) + manual drag.
-- **2×2 Ring Tiles HUD** — bold circular progress rings, smooth fill & charging pulse animations, fits up to 6 devices without scrolling (smooth scroll for 7+), and 10 color themes in Developer Mode.
-- **Discharge Sparkline & Runtime Forecast** — click any device tile to expand a session discharge sparkline with an estimated remaining runtime forecast (including synthetic history in Demo Mode).
+- **Windows Taskbar Widget & Theme-Synced Tray** — native transparent widget next to the system tray (`Left` / `Near tray` / `Custom` + direct mouse drag), auto-adapts to dark/light taskbar, hides in fullscreen games, and syncs the Windows tray menu dark/light theme with WattPeek.
+- **Compact Click-Through Gaming Overlay (Windows)** — slim `30px` auto-fit Mini-Bar strip that passes mouse clicks straight through; toggle and pick any of the 6 screen anchors (`↖ ↑ ↗` / `↙ ↓ ↘`) or `Move manually` directly from the header `▾` picker.
+- **Resizable Adaptive HUD & UI Scale** — drag any edge or corner (`340–640 × 420–960`) with automatic 2/3-column tile switching (`>= 500px`), configurable UI scale (`100% / 110% / 125%`), smooth progress ring & charging animations, and 10 color themes in **Settings**.
+- **24h / 7d Persisted Discharge History & Interactive Graph** — click any device tile to expand its persisted discharge chart (`history.json`, up to 7 days) with a `24h | 7d` toggle, hover readout (`% · time ago`), and active-discharge drain rate & runtime forecast.
 - **Sleeping Devices (`Last Seen`) & Smart Alerts** — remembers sleeping peripherals for 24h (`Sleeping · 12m ago`), silent low-battery alerts, and one-shot "Charged to 100%" notifications.
-- **Global Hotkey (`Ctrl+Shift+B`), `--toggle` & `Esc` to Hide** — configurable Windows system-wide hotkey (`Ctrl+Shift+B`, editable in **Settings**) and `wattpeek --toggle` for binding custom system shortcuts on Linux/Wayland/GNOME, plus `Esc` to dismiss modals/settings or hide the HUD to the tray.
+- **Click-to-Record Global Hotkey (`Ctrl+Shift+B`), `--toggle` & `Esc` to Hide** — interactive key-pill recorder in **Settings** for the Windows system-wide hotkey, `wattpeek --toggle` for custom shortcuts on Linux/Wayland/GNOME, plus `Esc` to dismiss modals/settings or hide the HUD to the tray.
 - **Automatic Update Check** — quietly checks GitHub Releases once a day in the background and shows a clickable update badge in the HUD footer (can be toggled in **Settings**).
 - **Cross-Platform & Bilingual** — Windows 10/11 and Ubuntu/Debian Linux, with instant English / Русский switching in **Settings**.
+
+<details>
+<summary>🧭 Quick UI Guide — where everything lives</summary>
+
+- **Header**: drag anywhere on the top bar to move the HUD; icons left-to-right: **Refresh**, **Mini-Bar** + `▾` corner picker (Windows), **Settings**, **Close / Minimize**.
+- **Device tiles**: left-click a tile to expand/collapse the `24h / 7d` discharge graph (hover the chart for exact `%` and time); right-click a tile to hide the device.
+- **Settings**: Language, **UI scale** (`100% / 110% / 125%`) + **Reset window size**, 10 **Interface themes**, Notifications & Sleeping devices, Taskbar widget (Windows), Global Hotkey (click the pill to record) & Updates, and **Advanced** (Demo mode, autostart, alert threshold, fast polling, diagnostics).
+
+</details>
 
 ---
 
@@ -153,6 +162,6 @@ Both `windows/WattPeek.bat` and `linux/start.sh` forward command-line arguments 
 - `--toggle` — toggles the HUD window open/hidden (handy for custom keyboard shortcuts on Ubuntu/Wayland/GNOME)
 - `--diag` — one-shot device poll printing JSON diagnostics (`VID/PID`, `UsagePage`, provider status) to the terminal
 
-If your 2.4 GHz dongle or gamepad is not yet supported, open **Developer Mode → Device Diagnostics (Exp.)** in the app or run `wattpeek --diag` to inspect `VID/PID` details and copy a diagnostic report.
+If your 2.4 GHz dongle or gamepad is not yet supported, open **Settings → Advanced → Device diagnostics (exp.)** in the app or run `wattpeek --diag` to inspect `VID/PID` details and copy a diagnostic report.
 
 </details>

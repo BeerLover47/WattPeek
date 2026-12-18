@@ -1,9 +1,15 @@
 use super::icons::{draw_category_icon_scaled, HeaderIcon};
 use super::theme::{level_color, LayoutStyle, ThemePalette};
-use super::widgets::{action_pill_button, draw_sparkline, header_icon_button, ButtonColors};
+#[cfg(target_os = "windows")]
+use super::widgets::header_chevron_button;
+use super::widgets::{
+    action_pill_button, draw_sparkline_interactive, header_icon_button, ButtonColors,
+};
 use super::WattPeekApp;
 use crate::i18n;
 use crate::ipc::{ClientMsg, UpdateInfo};
+#[cfg(target_os = "windows")]
+use battmon_core::OverlayPosition;
 use battmon_core::{AppConfig, ChargingState, DeviceBattery, UiLanguage};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Pos2, Rect, RichText,
@@ -18,138 +24,220 @@ impl WattPeekApp {
         style: LayoutStyle,
         cfg: &AppConfig,
     ) {
-        ui.horizontal(|ui| {
-            let mut start_drag = false;
+        // Whole header band (incl. the shell margin above/beside it) is a background drag zone.
+        // It is registered BEFORE the header controls so the buttons stay on top; a drag that
+        // starts on any interactive control is ignored below.
+        let row_h = style.icon_btn_size.max(style.btn_height);
+        let screen = ui.ctx().screen_rect();
+        let band = Rect::from_min_max(
+            screen.min,
+            Pos2::new(screen.max.x, ui.max_rect().top() + row_h + 2.0),
+        );
+        let prev_clip = ui.clip_rect();
+        ui.set_clip_rect(prev_clip.union(band));
+        let band_resp = ui.interact(band, ui.id().with("header_drag_band"), Sense::drag());
+        ui.set_clip_rect(prev_clip);
 
+        let mut control_rects: Vec<Rect> = Vec::with_capacity(7);
+
+        ui.horizontal(|ui| {
             if let Some(tex) = &self.logo_texture {
                 let logo_sz = if style.compact_spacing { 18.0 } else { 22.0 };
-                let logo_resp = ui
-                    .add(
-                        egui::Image::new((tex.id(), Vec2::splat(logo_sz)))
-                            .corner_radius(CornerRadius::same(style.control_radius.min(6)))
-                            .sense(Sense::drag()),
-                    )
-                    .on_hover_cursor(CursorIcon::Grab);
-                if logo_resp.drag_started() {
-                    start_drag = true;
-                }
+                ui.add(
+                    egui::Image::new((tex.id(), Vec2::splat(logo_sz)))
+                        .corner_radius(CornerRadius::same(style.control_radius.min(6))),
+                );
                 ui.add_space(2.0);
             }
             let mut title_rt = RichText::new("WattPeek")
-                .size(if style.compact_spacing { 14.0 } else { 16.0 })
+                .size(if style.compact_spacing { 15.0 } else { 17.0 })
                 .strong()
                 .color(pal.text);
             if style.use_mono_labels {
                 title_rt = title_rt.monospace();
             }
-            let title_resp = ui
-                .add(egui::Label::new(title_rt).sense(Sense::drag()))
-                .on_hover_cursor(CursorIcon::Grab);
-            if title_resp.drag_started() {
-                start_drag = true;
-            }
-
-            ui.add_space(4.0);
+            ui.add(egui::Label::new(title_rt).selectable(false));
 
             let lang = cfg.language;
-            let (demo_text, demo_colors) = if cfg.demo_mode {
-                (
-                    i18n::demo_on(lang),
-                    ButtonColors {
-                        bg: Color32::from_rgb(66, 52, 24),
-                        hover: Color32::from_rgb(84, 65, 28),
-                        border: Color32::from_rgb(217, 159, 34),
-                        fg: Color32::from_rgb(252, 211, 77),
-                    },
-                )
-            } else {
-                (
-                    i18n::demo_off(lang),
-                    ButtonColors {
-                        fg: pal.muted,
-                        ..ButtonColors::neutral(pal)
-                    },
-                )
-            };
-
-            let demo_btn = action_pill_button(ui, style, demo_text, demo_colors, None)
-                .on_hover_text(i18n::demo_tooltip(lang));
-            if demo_btn.clicked() {
-                self.client.update_config(|c| c.demo_mode = !c.demo_mode);
-            }
-
-            let icon_count = if cfg!(target_os = "windows") {
-                4.0
-            } else {
-                3.0
-            };
-            let drag_w =
-                (ui.available_width() - (style.icon_btn_size * icon_count + 20.0)).max(8.0);
-            let (_, drag_resp) =
-                ui.allocate_exact_size(Vec2::new(drag_w, style.icon_btn_size), Sense::drag());
-            let drag_resp = drag_resp.on_hover_cursor(CursorIcon::Grab);
-            if drag_resp.drag_started() {
-                start_drag = true;
-            }
-            if start_drag {
-                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-            }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if header_icon_button(
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let close_btn = header_icon_button(
                     ui,
                     pal,
                     style,
                     HeaderIcon::Close,
                     false,
                     i18n::tooltip_close(lang),
-                )
-                .clicked()
-                {
+                );
+                control_rects.push(close_btn.rect);
+                if close_btn.clicked() {
                     self.show_close_modal = true;
                 }
-                if header_icon_button(
+                let settings_btn = header_icon_button(
                     ui,
                     pal,
                     style,
                     HeaderIcon::Settings,
                     self.show_settings,
                     i18n::tooltip_settings(lang),
-                )
-                .clicked()
-                {
+                );
+                control_rects.push(settings_btn.rect);
+                if settings_btn.clicked() {
                     self.show_settings = !self.show_settings;
                     if self.show_settings {
                         self.settings_scroll.reset();
                     }
                 }
                 #[cfg(target_os = "windows")]
-                if header_icon_button(
-                    ui,
-                    pal,
-                    style,
-                    HeaderIcon::MiniBar,
-                    false,
-                    i18n::tooltip_mini_bar(lang),
-                )
-                .clicked()
                 {
-                    self.enter_mini_mode(ui.ctx(), cfg, false);
+                    let group_rect = self.render_mini_bar_button(ui, pal, style, cfg);
+                    control_rects.push(group_rect);
                 }
-                if header_icon_button(
+                let refresh_btn = header_icon_button(
                     ui,
                     pal,
                     style,
                     HeaderIcon::Refresh,
                     false,
                     i18n::tooltip_refresh(lang),
-                )
-                .clicked()
-                {
+                );
+                control_rects.push(refresh_btn.rect);
+                if refresh_btn.clicked() {
                     self.client.send(ClientMsg::RefreshNow);
                 }
             });
         });
+
+        let over_control = |pos: Option<Pos2>| {
+            pos.is_some_and(|p| control_rects.iter().any(|r| r.expand(1.0).contains(p)))
+        };
+        let resizing_edge = self.resize_hover.is_some();
+        if band_resp.contains_pointer()
+            && !resizing_edge
+            && !over_control(ui.ctx().pointer_hover_pos())
+            && !ui.ctx().is_using_pointer()
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        }
+        if band_resp.drag_started()
+            && !resizing_edge
+            && !over_control(ui.ctx().input(|i| i.pointer.press_origin()))
+        {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
+    /// Segmented Mini-Bar header button (Windows only): main icon part enters the overlay
+    /// (right-click opens the anchor popup), the small chevron part opens the anchor popup.
+    /// Must be called inside a right-to-left layout. Returns the combined rect of both parts.
+    #[cfg(target_os = "windows")]
+    fn render_mini_bar_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        pal: &ThemePalette,
+        style: LayoutStyle,
+        cfg: &AppConfig,
+    ) -> Rect {
+        let lang = cfg.language;
+        let popup_id = egui::Id::new("mini_bar_anchor_popup");
+        let popup_open = ui.memory(|m| m.is_popup_open(popup_id));
+
+        let (chevron, main) = ui
+            .scope(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // Right-to-left: the chevron is added first so it sits to the right of the icon.
+                let chevron = header_chevron_button(
+                    ui,
+                    pal,
+                    style,
+                    popup_open,
+                    i18n::tooltip_mini_bar_position(lang),
+                );
+                let main = header_icon_button(
+                    ui,
+                    pal,
+                    style,
+                    HeaderIcon::MiniBar(cfg.mini_position),
+                    false,
+                    i18n::tooltip_mini_bar(lang),
+                );
+                (chevron, main)
+            })
+            .inner;
+
+        if main.clicked() {
+            ui.memory_mut(|m| m.close_popup());
+            self.enter_mini_mode(ui.ctx(), cfg, false);
+            return main.rect.union(chevron.rect);
+        }
+        if chevron.clicked() || main.secondary_clicked() {
+            ui.memory_mut(|m| m.toggle_popup(popup_id));
+        }
+
+        let anchor = main.union(chevron.clone());
+        let group_rect = anchor.rect;
+        let mut picked: Option<OverlayPosition> = None;
+        egui::popup::popup_below_widget(
+            ui,
+            popup_id,
+            &anchor,
+            egui::PopupCloseBehavior::CloseOnClickOutside,
+            |ui| {
+                ui.set_min_width(132.0);
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                ui.label(
+                    RichText::new(i18n::mini_bar_anchor_title(lang))
+                        .size(11.0)
+                        .color(pal.muted),
+                );
+                let cell_w = 40.0_f32;
+                for row in [
+                    OverlayPosition::PRESETS_TOP,
+                    OverlayPosition::PRESETS_BOTTOM,
+                ] {
+                    ui.horizontal(|ui| {
+                        for preset in row {
+                            let colors = if cfg.mini_position == preset {
+                                ButtonColors::primary(pal)
+                            } else {
+                                ButtonColors::neutral(pal)
+                            };
+                            if action_pill_button(ui, style, preset.arrow(), colors, Some(cell_w))
+                                .on_hover_text(preset.label(lang))
+                                .clicked()
+                            {
+                                picked = Some(preset);
+                            }
+                        }
+                    });
+                }
+                let custom = OverlayPosition::Custom;
+                let colors = if cfg.mini_position == custom {
+                    ButtonColors::primary(pal)
+                } else {
+                    ButtonColors::neutral(pal)
+                };
+                let custom_label = format!("{} {}", custom.arrow(), custom.label(lang));
+                let w = cell_w * 3.0 + 8.0;
+                if action_pill_button(ui, style, &custom_label, colors, Some(w))
+                    .on_hover_text(i18n::overlay_move_manually(lang))
+                    .clicked()
+                {
+                    picked = Some(custom);
+                }
+            },
+        );
+
+        if let Some(position) = picked {
+            ui.memory_mut(|m| m.close_popup());
+            if position == OverlayPosition::Custom {
+                self.enter_mini_mode(ui.ctx(), cfg, true);
+            } else {
+                self.client.update_config(|c| c.mini_position = position);
+            }
+        }
+        group_rect
     }
 
     pub(super) fn render_device_list(
@@ -168,27 +256,28 @@ impl WattPeekApp {
                 ui.add_space(56.0);
                 ui.label(
                     RichText::new(i18n::empty_devices_title(lang))
-                        .size(13.5)
+                        .size(14.5)
                         .strong()
                         .color(pal.text),
                 );
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(i18n::empty_devices_hint(lang))
-                        .size(11.5)
+                        .size(12.5)
                         .color(pal.muted),
                 );
                 ui.add_space(16.0);
                 if action_pill_button(
                     ui,
                     style,
-                    i18n::enable_demo_mode(lang),
-                    ButtonColors::neutral(pal),
+                    i18n::refresh_button(lang),
+                    ButtonColors::primary(pal),
                     None,
                 )
+                .on_hover_text(i18n::tooltip_refresh(lang))
                 .clicked()
                 {
-                    self.client.update_config(|c| c.demo_mode = true);
+                    self.client.send(ClientMsg::RefreshNow);
                 }
             });
             return;
@@ -212,14 +301,17 @@ impl WattPeekApp {
         histories: &std::collections::HashMap<String, Vec<(u64, u8)>>,
     ) {
         let gap = 8.0_f32;
-        let col_w = ((ui.available_width() - gap) * 0.5).max(120.0);
-        let row_count = visible.len().div_ceil(2);
-        for (row_idx, pair) in visible.chunks(2).enumerate() {
+        let avail = ui.available_width();
+        let cols: usize = if avail >= 500.0 { 3 } else { 2 };
+        let col_w = ((avail - gap * (cols - 1) as f32) / cols as f32)
+            .floor()
+            .max(120.0);
+        let row_count = visible.len().div_ceil(cols);
+        for (row_idx, row) in visible.chunks(cols).enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                self.render_device_tile(ui, pal, cfg, pair[0], col_w);
-                if let Some(second) = pair.get(1) {
-                    self.render_device_tile(ui, pal, cfg, second, col_w);
+                for dev in row {
+                    self.render_device_tile(ui, pal, cfg, dev, col_w);
                 }
             });
             if row_idx + 1 < row_count {
@@ -251,6 +343,26 @@ impl WattPeekApp {
         let border_col =
             Color32::from_rgba_unmultiplied(pal.primary.r(), pal.primary.g(), pal.primary.b(), 150);
 
+        let window_secs: u64 = if self.history_window_7d {
+            7 * 86_400
+        } else {
+            24 * 3_600
+        };
+        let now_epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let ref_ts = history
+            .last()
+            .map(|&(ts, _)| ts.max(now_epoch))
+            .unwrap_or(now_epoch);
+        let cutoff = ref_ts.saturating_sub(window_secs);
+        let filtered: Vec<(u64, u8)> = history
+            .iter()
+            .copied()
+            .filter(|&(ts, _)| ts >= cutoff)
+            .collect();
+
         Frame::NONE
             .fill(pal.card)
             .stroke(Stroke::new(1.0_f32, border_col))
@@ -260,23 +372,31 @@ impl WattPeekApp {
                 ui.set_width(ui.available_width().max(120.0));
                 ui.spacing_mut().item_spacing.y = 6.0;
 
+                let total_w = ui.available_width();
+                let right_reserve = if dev.percent.is_some() { 134.0 } else { 96.0 };
+                let name_max_w = (total_w - right_reserve).max(48.0);
+
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(dev.display_name())
-                                .size(12.0)
-                                .strong()
-                                .color(pal.text),
-                        )
-                        .truncate(),
-                    );
-                    ui.label(
-                        RichText::new(format!("· {}", i18n::discharge_history(lang)))
-                            .size(11.0)
-                            .color(pal.muted),
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(name_max_w, 20.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.set_max_width(name_max_w);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(dev.display_name())
+                                        .size(13.0)
+                                        .strong()
+                                        .color(pal.text),
+                                )
+                                .truncate(),
+                            );
+                        },
                     );
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+
                         let close_resp = ui
                             .add(
                                 egui::Label::new(
@@ -298,34 +418,60 @@ impl WattPeekApp {
                                     .color(pct_col),
                             );
                         }
+
+                        let pill_7d = render_window_pill(
+                            ui,
+                            pal,
+                            i18n::history_window_7d(lang),
+                            self.history_window_7d,
+                        );
+                        if pill_7d.clicked() {
+                            self.history_window_7d = true;
+                        }
+
+                        let pill_24h = render_window_pill(
+                            ui,
+                            pal,
+                            i18n::history_window_24h(lang),
+                            !self.history_window_7d,
+                        );
+                        if pill_24h.clicked() {
+                            self.history_window_7d = false;
+                        }
                     });
                 });
 
-                draw_sparkline(ui, history, pal.primary, pal);
+                let hovered = draw_sparkline_interactive(ui, &filtered, pal.primary, pal);
+                let stats = battmon_core::analyze_discharge(&filtered, dev.percent);
 
-                let (min_p, max_p) = history.iter().fold((100_u8, 0_u8), |(lo, hi), &(_, p)| {
-                    let p = p.min(100);
-                    (lo.min(p), hi.max(p))
-                });
-                let range_str = if min_p == max_p {
-                    format!("{min_p}%")
+                let range_str = if filtered.is_empty() {
+                    None
+                } else if stats.min_pct == stats.max_pct {
+                    Some(format!("{}%", stats.min_pct))
                 } else {
-                    format!("{min_p}% – {max_p}%")
+                    Some(format!("{}% – {}%", stats.min_pct, stats.max_pct))
                 };
 
-                let (footer_left, footer_right) = if history.len() < 2 {
-                    (i18n::collecting_data(lang).to_string(), None)
-                } else if let Some(hours) = dev.estimated_hours_left {
-                    (i18n::approx_hours_left(lang, hours), Some(range_str))
+                let (footer_left, left_color) = if let Some((ts, pct)) = hovered {
+                    let ago = ref_ts.saturating_sub(ts);
+                    (
+                        format!("{pct}% · {}", i18n::hover_time_ago(lang, ago)),
+                        pal.text,
+                    )
+                } else if let Some(rate) = stats.drain_pct_per_hour {
+                    (
+                        i18n::discharge_rate_summary(lang, rate, stats.estimated_hours_left),
+                        pal.muted,
+                    )
                 } else {
-                    (range_str, None)
+                    (i18n::collecting_data(lang).to_string(), pal.muted)
                 };
 
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(footer_left).size(10.5).color(pal.muted));
-                    if let Some(right) = footer_right {
+                    ui.label(RichText::new(footer_left).size(11.5).color(left_color));
+                    if let Some(right) = range_str {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new(right).size(10.0).color(pal.muted));
+                            ui.label(RichText::new(right).size(11.5).color(pal.muted));
                         });
                     }
                 });
@@ -436,9 +582,20 @@ impl WattPeekApp {
                                 } else {
                                     pal.bar_track
                                 };
-                                p.circle_stroke(c, radius, Stroke::new(stroke_w, track_col));
+                                let track_segs = 64_usize;
+                                let track_pts: Vec<Pos2> = (0..track_segs)
+                                    .map(|i| {
+                                        let a =
+                                            std::f32::consts::TAU * (i as f32 / track_segs as f32);
+                                        Pos2::new(c.x + radius * a.cos(), c.y + radius * a.sin())
+                                    })
+                                    .collect();
+                                p.add(egui::Shape::closed_line(
+                                    track_pts,
+                                    Stroke::new(stroke_w, track_col),
+                                ));
                                 if dev.percent.is_some() && frac > 0.005 {
-                                    let segs = ((frac * 44.0).ceil() as usize).max(4);
+                                    let segs = ((frac * 64.0).ceil() as usize).max(6);
                                     let start_a = -std::f32::consts::FRAC_PI_2;
                                     let sweep = std::f32::consts::TAU * frac;
                                     let pts: Vec<Pos2> = (0..=segs)
@@ -450,11 +607,12 @@ impl WattPeekApp {
                                             )
                                         })
                                         .collect();
+                                    let cap_r = (stroke_w * 0.5 - 0.35).max(1.0);
                                     if let Some(&first) = pts.first() {
-                                        p.circle_filled(first, stroke_w * 0.5, ring_accent);
+                                        p.circle_filled(first, cap_r, ring_accent);
                                     }
                                     if let Some(&last) = pts.last() {
-                                        p.circle_filled(last, stroke_w * 0.5, ring_accent);
+                                        p.circle_filled(last, cap_r, ring_accent);
                                     }
                                     p.add(egui::Shape::line(
                                         pts,
@@ -481,13 +639,13 @@ impl WattPeekApp {
                                     None => "--%".to_string(),
                                 };
                                 ui.label(
-                                    RichText::new(pct_str).size(18.5).strong().color(pct_color),
+                                    RichText::new(pct_str).size(20.0).strong().color(pct_color),
                                 );
 
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(dev.display_name())
-                                            .size(12.5)
+                                            .size(13.5)
                                             .strong()
                                             .color(if dev.sleeping { pal.muted } else { pal.text }),
                                     )
@@ -513,7 +671,7 @@ impl WattPeekApp {
                                 } else {
                                     i18n::connection_label(dev.connection, lang).to_string()
                                 };
-                                ui.label(RichText::new(sub).size(10.5).color(pal.muted));
+                                ui.label(RichText::new(sub).size(12.0).color(pal.muted));
                             });
                         });
                 },
@@ -564,9 +722,10 @@ impl WattPeekApp {
         let lang = cfg.language;
         let count = devices.iter().filter(|d| !d.hidden).count();
         ui.horizontal(|ui| {
-            let mut count_rt = RichText::new(i18n::footer_devices_count(lang, count, cfg.dev_mode))
-                .size(10.5)
-                .color(pal.muted);
+            let mut count_rt =
+                RichText::new(i18n::footer_devices_count(lang, count, cfg.demo_mode))
+                    .size(11.5)
+                    .color(pal.muted);
             if style.use_mono_labels {
                 count_rt = count_rt.monospace();
             }
@@ -574,7 +733,7 @@ impl WattPeekApp {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let mut ver_rt = RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    .size(10.0)
+                    .size(11.5)
                     .color(pal.muted);
                 if style.use_mono_labels {
                     ver_rt = ver_rt.monospace();
@@ -583,7 +742,7 @@ impl WattPeekApp {
 
                 if let Some(update) = update {
                     let mut upd_rt = RichText::new(format!("⬆ {}", update.version))
-                        .size(10.0)
+                        .size(11.5)
                         .color(pal.primary_hover);
                     if style.use_mono_labels {
                         upd_rt = upd_rt.monospace();
@@ -700,6 +859,55 @@ impl WattPeekApp {
                 });
             });
     }
+}
+
+fn render_window_pill(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    label: &str,
+    active: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(10.5);
+    let fg = if active { Color32::WHITE } else { pal.muted };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
+    let w = (galley.size().x + 10.0).max(26.0);
+    let h = 18.0_f32;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+
+    let bg = if active {
+        pal.primary
+    } else if resp.hovered() {
+        pal.btn_hover
+    } else {
+        pal.btn_bg
+    };
+    let rad = CornerRadius::same(4);
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, rad, bg);
+    if !active {
+        p.rect_stroke(
+            rect,
+            rad,
+            Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let text_color = if active {
+        Color32::WHITE
+    } else if resp.hovered() {
+        pal.text
+    } else {
+        pal.muted
+    };
+    p.galley(
+        Pos2::new(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        text_color,
+    );
+    resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn open_url(url: &str) {

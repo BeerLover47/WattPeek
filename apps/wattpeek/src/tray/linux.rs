@@ -99,7 +99,6 @@ impl ksni::Tray for WattPeekTray {
         use ksni::menu::StandardItem;
         let snap = self.backend.snapshot();
         let lang = snap.config.language;
-        let demo_active = snap.config.demo_mode;
         let hud_open = self.backend.is_hud_open();
         let main_hud_open = hud_open && !snap.config.mini_mode;
 
@@ -157,20 +156,6 @@ impl ksni::Tray for WattPeekTray {
                 label: i18n::tray_refresh_now(lang).into(),
                 activate: Box::new(|this: &mut Self| {
                     this.backend.trigger_refresh();
-                }),
-                ..Default::default()
-            }
-            .into(),
-        );
-        items.push(
-            StandardItem {
-                label: if demo_active {
-                    i18n::disable_demo_mode(lang).into()
-                } else {
-                    i18n::enable_demo_mode(lang).into()
-                },
-                activate: Box::new(|this: &mut Self| {
-                    this.backend.update_config(|c| c.demo_mode = !c.demo_mode);
                 }),
                 ..Default::default()
             }
