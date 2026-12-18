@@ -14,7 +14,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const WM_TRAY_REFRESH: u32 = WM_APP + 1;
 
 fn is_light_theme(theme: UiTheme) -> bool {
-    matches!(theme, UiTheme::Light | UiTheme::MintLight)
+    matches!(
+        crate::system_theme::resolve_theme(theme),
+        UiTheme::Light | UiTheme::MintLight
+    )
 }
 
 fn has_low_battery_device(devices: &[DeviceBattery], low_threshold: u8) -> bool {

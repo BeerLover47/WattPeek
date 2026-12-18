@@ -1,10 +1,13 @@
-[English](README.md) | **Русский**
-
 <div align="center">
+
+<p align="center">
+  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lang/en-inactive-dark.svg"><img src="docs/lang/en-inactive-light.svg" alt="English" height="28"></picture></a>
+  <a href="#wattpeek"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lang/ru-active-dark.svg"><img src="docs/lang/ru-active-light.svg" alt="Русский" height="28"></picture></a>
+</p>
 
 <img src="docs/logo-raiju.png" width="96" alt="Логотип WattPeek Raiju" />
 
-<h1>WattPeek</h1>
+<h1 id="wattpeek">WattPeek</h1>
 
 <p>Лёгкий кроссплатформенный монитор заряда беспроводных и USB-устройств — без тяжёлых G HUB, Synapse и SteelSeries GG.</p>
 
@@ -17,9 +20,11 @@
 </p>
 
 <p>
-  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip">⬇ Скачать для Windows (<code>WattPeek.zip</code>)</a></strong>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe">⬇ Скачать установщик для Windows (<code>WattPeek-Setup.exe</code>)</a></strong>
   &nbsp;·&nbsp;
-  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">⬇ Скачать для Ubuntu (<code>WattPeek.deb</code>)</a></strong>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip">Портативка (<code>WattPeek.zip</code>)</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">Ubuntu (<code>WattPeek.deb</code>)</a></strong>
   &nbsp;·&nbsp;
   <strong><a href="https://github.com/BeerLover47/WattPeek/releases">Все релизы</a></strong>
 </p>
@@ -50,7 +55,7 @@
 ## Возможности
 
 - **Виджет на панели задач и игровой оверлей (Windows)** — нативный прозрачный виджет у трея + компактная `30px` полоска поверх игр (пропускает клики) с выбором угла прямо из шапки (`↖ ↑ ↗` / `↙ ↓ ↘` / вручную).
-- **Адаптивный HUD** — ресайз окна за любой край или угол (`2` или `3` колонки), масштаб интерфейса (`100% / 110% / 125%`) и 10 цветовых тем прямо в Настройках.
+- **Адаптивный HUD** — ресайз окна за любой край или угол (`2` или `3` колонки), масштаб интерфейса (`100% / 110% / 125%`), авто-тема «Как в системе» и 10 цветовых тем прямо в Настройках.
 - **График разряда `24ч / 7д`** — клик по плитке открывает сохранённую на диске 7-дневную историю (`history.json`) с наведением (`% · сколько назад`) и честной скоростью разряда (`-%/ч · ≈ X ч`).
 - **Умный трей и уведомления** — логотип Райдзю в трее краснеет при низком заряде, тёмное/светлое меню трея под тему приложения, спящие устройства (`Last Seen`) и алерт при 100%.
 - **Хоткей и обновления в 1 клик** — запись горячей клавиши нажатием на Windows (`Ctrl+Shift+B`), `wattpeek --toggle` на Linux/Wayland, скрытие по `Esc` и авто-обновление с GitHub Releases.
@@ -84,7 +89,8 @@
 
 ## Установка
 
-- **Windows**: Скачайте [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), распакуйте и запустите `WattPeek.exe`.
+- **Windows (Установщик)**: Скачайте и запустите [`WattPeek-Setup.exe`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe) — ставится в `%LocalAppData%\Programs\WattPeek` без прав админа, с ярлыком в Пуске и нормальным удалением.
+- **Windows (Портативка)**: Скачайте [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), распакуйте и запустите `WattPeek.exe`.
 - **Ubuntu / Debian**: Скачайте [`WattPeek.deb`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) и выполните:
   ```bash
   sudo apt install ./WattPeek.deb
@@ -103,4 +109,4 @@ cargo build --release -p wattpeek
 
 ---
 
-[История изменений (RU)](CHANGELOG.ru.md) · [Changelog (EN)](CHANGELOG.md) · [Лицензия MIT](LICENSE)
+[История изменений (RU)](CHANGELOG.ru.md) · [Changelog (EN)](CHANGELOG.md) · [Конфиденциальность](PRIVACY.md) · [Лицензия MIT](LICENSE)

@@ -1,0 +1,56 @@
+name: Device support request / Запрос поддержки устройства
+description: Request battery support for a wireless mouse, keyboard, headset, or gamepad
+title: "Device support: "
+labels: ["device-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open **Settings → Advanced → Diagnostics → Request device** (or **Copy report**) in WattPeek and paste the output below.
+        Откройте **Настройки → Расширенные → Диагностика → Запросить поддержку** (или **Копировать отчёт**) в WattPeek и вставьте отчёт ниже.
+
+  - type: input
+    id: device_model
+    attributes:
+      label: Device model / Модель устройства
+      placeholder: e.g. AJAZZ AJ159 Apex, Keychron Q1 Pro
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection type / Тип подключения
+      options:
+        - 2.4 GHz USB dongle / 2.4 ГГц ресивер
+        - Bluetooth / BLE
+        - USB cable / Кабель
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / ОС
+      options:
+        - Windows 11
+        - Windows 10
+        - Ubuntu / Debian Linux
+        - Other Linux
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: WattPeek Diagnostics Report / Отчёт диагностики WattPeek
+      description: Paste the copied diagnostics report here.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional details (optional) / Дополнительно
+      placeholder: Does the vendor app show battery %? What % is it currently at?

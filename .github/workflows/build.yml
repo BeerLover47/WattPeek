@@ -31,16 +31,28 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release -p wattpeek
 
-      - name: Package Windows binary
+      - name: Package Windows binary & installer
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           $stage = "dist\WattPeek"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target\release\wattpeek.exe "$stage\WattPeek.exe"
           Copy-Item README.md, README.ru.md, LICENSE $stage
           Compress-Archive -Path $stage -DestinationPath dist\WattPeek.zip -Force
           Remove-Item -Recurse -Force $stage
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DMyAppVersion=$version" packaging\windows\wattpeek.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build release binary (Linux)
         if: matrix.os == 'ubuntu-24.04'

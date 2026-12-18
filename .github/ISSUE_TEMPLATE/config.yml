@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Latest Releases / Свежие релизы
+    url: https://github.com/BeerLover47/WattPeek/releases
+    about: Check if your device or bug is already fixed in the newest version.

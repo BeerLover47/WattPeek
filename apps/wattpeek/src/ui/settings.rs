@@ -200,6 +200,78 @@ impl WattPeekApp {
                     .size(if style.compact_spacing { 12.0 } else { 13.0 })
                     .color(pal.text),
             );
+            {
+                let selected = cfg.theme == UiTheme::System;
+                let row_h = if style.compact_spacing { 24.0 } else { 27.0 };
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
+                let p = ui.painter_at(rect);
+                let bg = if selected {
+                    pal.primary
+                } else if resp.hovered() {
+                    pal.btn_hover
+                } else if style.transparent_idle_btn {
+                    Color32::TRANSPARENT
+                } else {
+                    pal.btn_bg
+                };
+                let rad = CornerRadius::same(style.control_radius);
+                if bg != Color32::TRANSPARENT {
+                    p.rect_filled(rect, rad, bg);
+                }
+                if style.show_btn_border || selected || style.transparent_idle_btn {
+                    let stroke_col = if selected {
+                        pal.primary
+                    } else if style.transparent_idle_btn && !style.show_btn_border {
+                        Color32::from_rgba_unmultiplied(
+                            pal.border.r(),
+                            pal.border.g(),
+                            pal.border.b(),
+                            110,
+                        )
+                    } else {
+                        pal.border
+                    };
+                    p.rect_stroke(
+                        rect,
+                        rad,
+                        Stroke::new(1.0_f32, stroke_col),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                // Split dark/light swatch dot for System theme.
+                let center = Pos2::new(rect.left() + 13.0, rect.center().y);
+                p.circle_filled(center, 5.0_f32, Color32::from_rgb(30, 38, 52));
+                p.circle_stroke(
+                    center,
+                    5.0_f32,
+                    Stroke::new(1.0_f32, Color32::from_rgb(203, 213, 225)),
+                );
+                let right_half = egui::Rect::from_min_max(
+                    Pos2::new(center.x, center.y - 5.0),
+                    Pos2::new(center.x + 5.0, center.y + 5.0),
+                );
+                p.with_clip_rect(right_half).circle_filled(
+                    center,
+                    4.5_f32,
+                    Color32::from_rgb(241, 245, 249),
+                );
+                let font = if style.use_mono_labels {
+                    egui::FontId::monospace(12.0)
+                } else {
+                    egui::FontId::proportional(12.0)
+                };
+                p.text(
+                    Pos2::new(rect.left() + 24.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    UiTheme::System.label(lang),
+                    font,
+                    if selected { Color32::WHITE } else { pal.text },
+                );
+                if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    self.client.update_config(|c| c.theme = UiTheme::System);
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                 let pill_w = ((ui.available_width() - 6.0) * 0.5).floor().max(110.0);
@@ -552,6 +624,34 @@ impl WattPeekApp {
                     } else {
                         open_url(&info.url);
                     }
+                }
+                if let Some(notes) = &info.notes {
+                    ui.add_space(4.0);
+                    style.panel_frame(pal, true).show(ui, |ui| {
+                        ui.label(
+                            RichText::new(i18n::update_whats_new(lang, &info.version))
+                                .size(11.0)
+                                .strong()
+                                .color(pal.text),
+                        );
+                        ui.add_space(3.0);
+                        ui.label(RichText::new(notes).size(10.5).color(pal.muted));
+                        ui.add_space(3.0);
+                        if ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(i18n::update_open_release_notes(lang))
+                                        .size(10.5)
+                                        .color(pal.primary_hover),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            open_url(&info.url);
+                        }
+                    });
                 }
             } else {
                 let is_checking = *update_status == UpdateStatus::Checking;

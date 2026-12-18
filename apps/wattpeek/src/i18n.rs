@@ -578,3 +578,14 @@ pub fn hover_time_ago(lang: UiLanguage, elapsed_secs: u64) -> String {
 pub fn esc_hide_to_tray(lang: UiLanguage) -> &'static str {
     tr(lang, "Esc — hide to tray", "Esc — скрыть в трей")
 }
+
+pub fn update_whats_new(lang: UiLanguage, version: &str) -> String {
+    match lang {
+        UiLanguage::En => format!("What's new in {version}"),
+        UiLanguage::Ru => format!("Что нового в {version}"),
+    }
+}
+
+pub fn update_open_release_notes(lang: UiLanguage) -> &'static str {
+    tr(lang, "Full notes on GitHub ↗", "Полный список на GitHub ↗")
+}

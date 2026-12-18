@@ -14,6 +14,8 @@ pub struct UpdateInfo {
     pub url: String,
     #[serde(default)]
     pub download_url: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -307,6 +309,7 @@ mod tests {
                 "https://github.com/BeerLover47/WattPeek/releases/download/v0.3.0/WattPeek.zip"
                     .to_string(),
             ),
+            notes: Some("• Faster polling\n• Bug fixes".to_string()),
         };
 
         let original = SnapshotDto {

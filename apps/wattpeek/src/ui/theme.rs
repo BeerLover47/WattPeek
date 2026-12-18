@@ -20,8 +20,8 @@ pub(super) struct ThemePalette {
 
 impl ThemePalette {
     pub(super) fn from_theme(theme: UiTheme) -> Self {
-        match theme {
-            UiTheme::Graphite => Self {
+        match crate::system_theme::resolve_theme(theme) {
+            UiTheme::System | UiTheme::Graphite => Self {
                 is_light: false,
                 shell: Color32::from_rgb(18, 21, 29),
                 card: Color32::from_rgb(26, 30, 41),

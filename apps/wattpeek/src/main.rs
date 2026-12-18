@@ -6,6 +6,7 @@ mod hotkey;
 mod i18n;
 mod ipc;
 mod notifications;
+mod system_theme;
 mod taskbar_widget;
 mod tray;
 mod ui;

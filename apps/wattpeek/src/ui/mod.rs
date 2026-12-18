@@ -98,8 +98,8 @@ impl WattPeekApp {
     pub fn new(cc: &eframe::CreationContext<'_>, client: Arc<HudClient>) -> Self {
         install_cyrillic_font(&cc.egui_ctx);
         let initial_cfg = client.snapshot().config;
-        let initial_theme = initial_cfg.theme;
-        configure_visuals(&cc.egui_ctx, initial_theme);
+        let initial_resolved = crate::system_theme::resolve_theme(initial_cfg.theme);
+        configure_visuals(&cc.egui_ctx, initial_resolved);
         // UI scale is driven by settings (cfg.ui_scale); avoid Ctrl+/- fighting with it.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         cc.egui_ctx.set_zoom_factor(initial_cfg.clamped_ui_scale());
@@ -124,7 +124,7 @@ impl WattPeekApp {
             show_diagnostics: false,
             diag_copied_until: None,
             show_close_modal: false,
-            applied_theme: Some(initial_theme),
+            applied_theme: Some(initial_resolved),
             logo_texture,
             settings_scroll: SmoothScrollState::default(),
             devices_scroll: SmoothScrollState::default(),
@@ -331,12 +331,13 @@ impl eframe::App for WattPeekApp {
         let snap = self.client.snapshot();
         let cfg = &snap.config;
         let autostart_enabled = snap.autostart_enabled;
-        let pal = ThemePalette::from_theme(cfg.theme);
+        let resolved_theme = crate::system_theme::resolve_theme(cfg.theme);
+        let pal = ThemePalette::from_theme(resolved_theme);
         let style = LayoutStyle::tiles();
 
-        if self.applied_theme != Some(cfg.theme) {
-            configure_visuals(ctx, cfg.theme);
-            self.applied_theme = Some(cfg.theme);
+        if self.applied_theme != Some(resolved_theme) {
+            configure_visuals(ctx, resolved_theme);
+            self.applied_theme = Some(resolved_theme);
         }
 
         self.sync_ui_scale(ctx, cfg);

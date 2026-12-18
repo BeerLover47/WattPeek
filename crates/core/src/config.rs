@@ -22,10 +22,11 @@ impl UiLanguage {
     }
 }
 
-/// UI color theme presets selectable in Developer Mode.
+/// UI color theme presets.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum UiTheme {
+    System,
     #[default]
     Graphite,
     Obsidian,
@@ -56,6 +57,7 @@ impl UiTheme {
     pub fn label(self, lang: UiLanguage) -> &'static str {
         match lang {
             UiLanguage::En => match self {
+                Self::System => "Auto (System)",
                 Self::Graphite => "Graphite",
                 Self::Obsidian => "Obsidian",
                 Self::Ocean => "Ocean",
@@ -68,6 +70,7 @@ impl UiTheme {
                 Self::Light => "Light",
             },
             UiLanguage::Ru => match self {
+                Self::System => "Как в системе",
                 Self::Graphite => "Графит",
                 Self::Obsidian => "Обсидиан",
                 Self::Ocean => "Океан",

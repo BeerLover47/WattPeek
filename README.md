@@ -1,10 +1,13 @@
-**English** | [Русский](README.ru.md)
-
 <div align="center">
+
+<p align="center">
+  <a href="#wattpeek"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lang/en-active-dark.svg"><img src="docs/lang/en-active-light.svg" alt="English" height="28"></picture></a>
+  <a href="README.ru.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lang/ru-inactive-dark.svg"><img src="docs/lang/ru-inactive-light.svg" alt="Русский" height="28"></picture></a>
+</p>
 
 <img src="docs/logo-raiju.png" width="96" alt="WattPeek Raiju logo" />
 
-<h1>WattPeek</h1>
+<h1 id="wattpeek">WattPeek</h1>
 
 <p>Lightweight cross-platform battery monitor for wireless &amp; USB peripherals — no bloated G HUB, Synapse, or SteelSeries GG.</p>
 
@@ -17,9 +20,11 @@
 </p>
 
 <p>
-  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip">⬇ Download for Windows (<code>WattPeek.zip</code>)</a></strong>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe">⬇ Download Installer for Windows (<code>WattPeek-Setup.exe</code>)</a></strong>
   &nbsp;·&nbsp;
-  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">⬇ Download for Ubuntu (<code>WattPeek.deb</code>)</a></strong>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip">Portable (<code>WattPeek.zip</code>)</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">Ubuntu (<code>WattPeek.deb</code>)</a></strong>
   &nbsp;·&nbsp;
   <strong><a href="https://github.com/BeerLover47/WattPeek/releases">All Releases</a></strong>
 </p>
@@ -50,7 +55,7 @@
 ## Key Features
 
 - **Windows Taskbar Widget & Gaming Overlay** — native transparent taskbar strip + `30px` click-through gaming overlay with a header corner picker (`↖ ↑ ↗` / `↙ ↓ ↘` / manual drag).
-- **Resizable Ring Tiles HUD** — drag any edge or corner (`2` or `3` adaptive columns), UI scale (`100% / 110% / 125%`), and 10 color themes directly in Settings.
+- **Resizable Ring Tiles HUD** — drag any edge or corner (`2` or `3` adaptive columns), UI scale (`100% / 110% / 125%`), and Auto (System) + 10 color themes directly in Settings.
 - **24h / 7d Discharge Graph** — click any device tile for persisted 7-day history (`history.json`), hover readout (`% · time ago`), and active drain rate (`-%/h · ≈ X h`).
 - **Smart Tray & Alerts** — Raiju tray icon turns crimson red when any active device drops low, native dark/light Windows tray menu, sleeping devices (`Last Seen`), and 100% charge alerts.
 - **Global Hotkey & 1-Click Updates** — click-to-record Windows hotkey (`Ctrl+Shift+B`), `wattpeek --toggle` on Linux/Wayland, `Esc` to hide, and automatic 1-click GitHub Releases updates.
@@ -84,7 +89,8 @@ Device missing? Open **Settings → Advanced → Diagnostics → Request device*
 
 ## Install
 
-- **Windows**: Download [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), extract, and run `WattPeek.exe`.
+- **Windows (Installer)**: Download and run [`WattPeek-Setup.exe`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe) — installs per-user into `%LocalAppData%\Programs\WattPeek` (no admin required) with Start Menu shortcut & clean uninstall.
+- **Windows (Portable)**: Download [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), extract, and run `WattPeek.exe`.
 - **Ubuntu / Debian**: Download [`WattPeek.deb`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) and run:
   ```bash
   sudo apt install ./WattPeek.deb
@@ -103,4 +109,4 @@ cargo build --release -p wattpeek
 
 ---
 
-[Changelog](CHANGELOG.md) · [История изменений (RU)](CHANGELOG.ru.md) · [MIT License](LICENSE)
+[Changelog](CHANGELOG.md) · [История изменений (RU)](CHANGELOG.ru.md) · [Privacy Policy](PRIVACY.md) · [MIT License](LICENSE)

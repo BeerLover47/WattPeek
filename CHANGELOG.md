@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.1.0] - 2026-12-19
+
+### Added
+- **Windows Installer (`WattPeek-Setup.exe`)** — installs per-user into `%LocalAppData%\Programs\WattPeek` (no admin/UAC prompt), adds Start Menu shortcut with `WattPeek.App` identity, optional login autostart, and clean uninstall. Portable `WattPeek.zip` stays available too.
+- **Auto (System) Theme** — automatically follows Windows & Linux dark/light mode (HUD and tray menu).
+- **What's New in Updater** — shows the release changelog right below the Install button before updating.
+- **GitHub Issue Templates & Privacy Policy** — structured device request / bug report forms, dark/light language pills in README, and `PRIVACY.md`.
+
 ## [v1.0.2] - 2026-12-18
 
 ### Added

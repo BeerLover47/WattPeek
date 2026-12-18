@@ -1,5 +1,6 @@
 use crate::backend::DaemonBackend;
 use crate::ipc::{UpdateInfo, UpdateStatus};
+use battmon_core::UiLanguage;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ const RELEASES_LATEST_URL: &str = "https://github.com/BeerLover47/WattPeek/relea
 const RELEASES_PAGE_URL: &str = "https://github.com/BeerLover47/WattPeek/releases";
 const RELEASES_TAG_PREFIX: &str = "https://github.com/BeerLover47/WattPeek/releases/tag/";
 const DOWNLOAD_URL_PREFIX: &str = "https://github.com/BeerLover47/WattPeek/releases/download/";
+const RAW_REPO_PREFIX: &str = "https://raw.githubusercontent.com/BeerLover47/WattPeek/";
 const STARTUP_DELAY_SECS: u64 = 10;
 const FAKE_UPDATE_STARTUP_DELAY_SECS: u64 = 1;
 const CHECK_INTERVAL_SECS: u64 = 2 * 60 * 60;
@@ -81,7 +83,76 @@ pub(crate) fn sanitize_download_url(url: &str) -> Option<String> {
     }
 }
 
-fn fetch_latest() -> Result<UpdateInfo, String> {
+pub(crate) fn extract_changelog_section(changelog: &str, tag: &str) -> Option<String> {
+    let clean_tag = tag.trim();
+    let tag_no_v = clean_tag
+        .strip_prefix('v')
+        .or_else(|| clean_tag.strip_prefix('V'))
+        .unwrap_or(clean_tag);
+    let hdr_v = format!("## [v{tag_no_v}]");
+    let hdr_plain = format!("## [{tag_no_v}]");
+
+    let mut in_section = false;
+    let mut lines: Vec<String> = Vec::new();
+    let mut total_chars = 0usize;
+
+    for raw in changelog.lines() {
+        let line = raw.trim();
+        if !in_section {
+            if line.starts_with(&hdr_v) || line.starts_with(&hdr_plain) {
+                in_section = true;
+            }
+            continue;
+        }
+        if line.starts_with("## [") {
+            break;
+        }
+        if line.is_empty() || line.starts_with("### ") {
+            continue;
+        }
+        let item = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .unwrap_or(line);
+        let cleaned = item.replace("**", "").replace('`', "");
+        let formatted = format!("• {cleaned}");
+        if lines.len() >= 8 || total_chars + formatted.len() > 700 {
+            break;
+        }
+        total_chars += formatted.len();
+        lines.push(formatted);
+    }
+
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn fetch_release_notes(agent: &ureq::Agent, tag: &str, lang: UiLanguage) -> Option<String> {
+    let files: &[&str] = match lang {
+        UiLanguage::Ru => &["CHANGELOG.ru.md", "CHANGELOG.md"],
+        UiLanguage::En => &["CHANGELOG.md"],
+    };
+    for file in files {
+        let url = format!("{RAW_REPO_PREFIX}{tag}/{file}");
+        let Ok(resp) = agent
+            .get(&url)
+            .set(
+                "User-Agent",
+                concat!("WattPeek/", env!("CARGO_PKG_VERSION")),
+            )
+            .call()
+        else {
+            continue;
+        };
+        if let Ok(body) = resp.into_string() {
+            if let Some(notes) = extract_changelog_section(&body, tag) {
+                return Some(notes);
+            }
+        }
+    }
+    None
+}
+
+fn fetch_latest(lang: UiLanguage) -> Result<UpdateInfo, String> {
     // Use GitHub's public web redirect (`/releases/latest` -> `/releases/tag/vX.Y.Z`)
     // instead of `api.github.com` to avoid unauthenticated 60 req/hr IP/VPN 403 rate limits.
     let agent = ureq::AgentBuilder::new()
@@ -114,16 +185,23 @@ fn fetch_latest() -> Result<UpdateInfo, String> {
 
     let url = format!("{RELEASES_TAG_PREFIX}{tag}");
     let download_url = sanitize_download_url(&format!("{DOWNLOAD_URL_PREFIX}{tag}/WattPeek.zip"));
+    let notes = if is_newer(&tag, env!("CARGO_PKG_VERSION")) {
+        fetch_release_notes(&agent, &tag, lang)
+    } else {
+        None
+    };
 
     Ok(UpdateInfo {
         version: tag,
         url,
         download_url,
+        notes,
     })
 }
 
 pub async fn run_check_once(backend: &Arc<DaemonBackend>, manual: bool) {
     let current_version = env!("CARGO_PKG_VERSION");
+    let lang = backend.config_snapshot().language;
     if manual {
         backend.set_update_status(UpdateStatus::Checking);
     }
@@ -133,9 +211,10 @@ pub async fn run_check_once(backend: &Arc<DaemonBackend>, manual: bool) {
             version: fake_tag,
             url: RELEASES_PAGE_URL.to_string(),
             download_url: None,
+            notes: Some("• Sample release note item\n• Improved device support".to_string()),
         })
     } else {
-        match tokio::task::spawn_blocking(fetch_latest).await {
+        match tokio::task::spawn_blocking(move || fetch_latest(lang)).await {
             Ok(res) => res,
             Err(err) => Err(format!("Update check task failed: {err}")),
         }
@@ -410,7 +489,10 @@ pub fn spawn_install_update(backend: Arc<DaemonBackend>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_tag_from_redirect_url, is_newer, parse_version, sanitize_download_url};
+    use super::{
+        extract_changelog_section, extract_tag_from_redirect_url, is_newer, parse_version,
+        sanitize_download_url,
+    };
 
     #[test]
     fn extract_tag_from_redirect_url_validates_repo_prefix_and_semver() {
@@ -503,5 +585,32 @@ mod tests {
         assert!(!is_newer("0.2", "0.1.9"));
         assert!(!is_newer("0.2.0", "0.1"));
         assert!(!is_newer("", "0.2.0"));
+    }
+
+    #[test]
+    fn extract_changelog_section_parses_bilingual_and_strips_markdown() {
+        let md = "\
+# История изменений
+
+## [Unreleased]
+
+## [v1.1.0] - 2026-12-19
+
+### Добавлено
+- Установщик **Windows** (`WattPeek-Setup.exe`) без прав админа.
+- Авто-тема «Как в системе».
+
+### Исправлено
+- Уведомления теперь со звуком.
+
+## [v1.0.2] - 2026-12-18
+- Старое изменение
+";
+        let notes = extract_changelog_section(md, "v1.1.0").expect("should find v1.1.0");
+        assert!(notes.contains("• Установщик Windows (WattPeek-Setup.exe) без прав админа."));
+        assert!(notes.contains("• Авто-тема «Как в системе»."));
+        assert!(notes.contains("• Уведомления теперь со звуком."));
+        assert!(!notes.contains("Старое изменение"));
+        assert_eq!(extract_changelog_section(md, "v9.9.9"), None);
     }
 }

@@ -1,0 +1,39 @@
+name: Bug report / Сообщить об ошибке
+description: Report a crash, UI glitch, or incorrect battery reading
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: WattPeek version / Версия WattPeek
+      placeholder: e.g. v1.1.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / ОС
+      options:
+        - Windows 11
+        - Windows 10
+        - Ubuntu / Debian Linux
+        - Other Linux
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / Что произошло?
+      placeholder: Describe the issue and steps to reproduce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics or logs (optional) / Диагностика или логи
+      description: Settings → Advanced → Diagnostics → Copy report
+      render: text

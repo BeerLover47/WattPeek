@@ -58,6 +58,8 @@ pub(super) fn apply_win32_window_mode(topmost: bool, click_through: bool, focus:
         }
         if alpha < 255 || click_through {
             ex |= WS_EX_LAYERED;
+        } else if !topmost {
+            ex &= !WS_EX_LAYERED;
         }
 
         let taskbar_mask = WS_EX_TOOLWINDOW | WS_EX_APPWINDOW;
