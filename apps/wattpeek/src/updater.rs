@@ -1,21 +1,17 @@
 use crate::backend::DaemonBackend;
-use crate::ipc::UpdateInfo;
-use serde::Deserialize;
+use crate::ipc::{UpdateInfo, UpdateStatus};
 use std::sync::Arc;
 use std::time::Duration;
 
-const RELEASES_API_URL: &str = "https://api.github.com/repos/BeerLover47/WattPeek/releases/latest";
+const RELEASES_LATEST_URL: &str = "https://github.com/BeerLover47/WattPeek/releases/latest";
 const RELEASES_PAGE_URL: &str = "https://github.com/BeerLover47/WattPeek/releases";
-const REPO_URL_PREFIX: &str = "https://github.com/BeerLover47/WattPeek/";
-const STARTUP_DELAY_SECS: u64 = 20;
+const RELEASES_TAG_PREFIX: &str = "https://github.com/BeerLover47/WattPeek/releases/tag/";
+const DOWNLOAD_URL_PREFIX: &str = "https://github.com/BeerLover47/WattPeek/releases/download/";
+const STARTUP_DELAY_SECS: u64 = 10;
 const FAKE_UPDATE_STARTUP_DELAY_SECS: u64 = 1;
-const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
-
-#[derive(Debug, Deserialize)]
-struct GithubRelease {
-    tag_name: String,
-    html_url: String,
-}
+const CHECK_INTERVAL_SECS: u64 = 2 * 60 * 60;
+#[cfg(target_os = "windows")]
+const MAX_ZIP_BYTES: u64 = 50 * 1024 * 1024;
 
 pub(crate) fn parse_version(raw: &str) -> Option<(u64, u64, u64, bool)> {
     let trimmed = raw.trim();
@@ -66,34 +62,115 @@ fn fake_update_override() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn sanitize_release_url(url: &str) -> String {
-    if url.starts_with(REPO_URL_PREFIX) {
-        url.to_string()
+pub(crate) fn extract_tag_from_redirect_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix(RELEASES_TAG_PREFIX)?;
+    let tag = rest
+        .split(['?', '#', '/'])
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    parse_version(tag)?;
+    Some(tag.to_string())
+}
+
+pub(crate) fn sanitize_download_url(url: &str) -> Option<String> {
+    if url.starts_with(DOWNLOAD_URL_PREFIX) && url.ends_with(".zip") {
+        Some(url.to_string())
     } else {
-        RELEASES_PAGE_URL.to_string()
+        None
     }
 }
 
-fn fetch_latest() -> Result<(String, String), String> {
+fn fetch_latest() -> Result<UpdateInfo, String> {
+    // Use GitHub's public web redirect (`/releases/latest` -> `/releases/tag/vX.Y.Z`)
+    // instead of `api.github.com` to avoid unauthenticated 60 req/hr IP/VPN 403 rate limits.
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(10))
+        .redirects(5)
         .build();
 
-    let resp = agent
-        .get(RELEASES_API_URL)
+    let head_res = agent
+        .head(RELEASES_LATEST_URL)
         .set(
             "User-Agent",
             concat!("WattPeek/", env!("CARGO_PKG_VERSION")),
         )
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|err| format!("HTTP request failed: {err}"))?;
+        .call();
+    let resp = match head_res {
+        Ok(r) => r,
+        Err(_) => agent
+            .get(RELEASES_LATEST_URL)
+            .set(
+                "User-Agent",
+                concat!("WattPeek/", env!("CARGO_PKG_VERSION")),
+            )
+            .call()
+            .map_err(|err| format!("HTTP request failed: {err}"))?,
+    };
 
-    let release: GithubRelease = resp
-        .into_json()
-        .map_err(|err| format!("Failed to parse release JSON: {err}"))?;
+    let final_url = resp.get_url().to_string();
+    let tag = extract_tag_from_redirect_url(&final_url)
+        .ok_or_else(|| format!("Unexpected release redirect URL: {final_url}"))?;
 
-    Ok((release.tag_name, sanitize_release_url(&release.html_url)))
+    let url = format!("{RELEASES_TAG_PREFIX}{tag}");
+    let download_url = sanitize_download_url(&format!("{DOWNLOAD_URL_PREFIX}{tag}/WattPeek.zip"));
+
+    Ok(UpdateInfo {
+        version: tag,
+        url,
+        download_url,
+    })
+}
+
+pub async fn run_check_once(backend: &Arc<DaemonBackend>, manual: bool) {
+    let current_version = env!("CARGO_PKG_VERSION");
+    if manual {
+        backend.set_update_status(UpdateStatus::Checking);
+    }
+
+    let fetched = if let Some(fake_tag) = fake_update_override() {
+        Ok(UpdateInfo {
+            version: fake_tag,
+            url: RELEASES_PAGE_URL.to_string(),
+            download_url: None,
+        })
+    } else {
+        match tokio::task::spawn_blocking(fetch_latest).await {
+            Ok(res) => res,
+            Err(err) => Err(format!("Update check task failed: {err}")),
+        }
+    };
+
+    match fetched {
+        Ok(info) => {
+            if is_newer(&info.version, current_version) {
+                tracing::info!(
+                    "Update available: latest={} current={}",
+                    info.version,
+                    current_version
+                );
+                backend.set_update_state(Some(info), UpdateStatus::Available);
+            } else {
+                tracing::debug!(
+                    "No newer update: latest={} current={}",
+                    info.version,
+                    current_version
+                );
+                let status = if manual {
+                    UpdateStatus::UpToDate
+                } else {
+                    UpdateStatus::Idle
+                };
+                backend.set_update_state(None, status);
+            }
+        }
+        Err(err) => {
+            tracing::debug!("Update check skipped/failed: {err}");
+            if manual {
+                backend.set_update_status(UpdateStatus::Error(err));
+            }
+        }
+    }
 }
 
 pub fn spawn_update_checker(backend: Arc<DaemonBackend>) {
@@ -103,44 +180,17 @@ pub fn spawn_update_checker(backend: Arc<DaemonBackend>) {
         } else {
             Duration::from_secs(STARTUP_DELAY_SECS)
         };
-        tokio::time::sleep(initial_delay).await;
-
-        let current_version = env!("CARGO_PKG_VERSION");
+        tokio::select! {
+            _ = tokio::time::sleep(initial_delay) => {}
+            _ = backend.wait_update_wake() => {}
+        }
 
         loop {
-            if backend.config_snapshot().check_updates {
-                let fetched = if let Some(fake_tag) = fake_update_override() {
-                    Ok((fake_tag, RELEASES_PAGE_URL.to_string()))
-                } else {
-                    match tokio::task::spawn_blocking(fetch_latest).await {
-                        Ok(res) => res,
-                        Err(err) => Err(format!("Update check task failed: {err}")),
-                    }
-                };
-
-                match fetched {
-                    Ok((tag, url)) => {
-                        if is_newer(&tag, current_version) {
-                            tracing::debug!(
-                                "Update available: latest={} current={}",
-                                tag,
-                                current_version
-                            );
-                            backend.set_update(Some(UpdateInfo { version: tag, url }));
-                        } else {
-                            tracing::debug!(
-                                "No newer update: latest={} current={}",
-                                tag,
-                                current_version
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        tracing::debug!("Update check skipped/failed: {err}");
-                    }
-                }
+            let manual = backend.take_manual_update_check();
+            if manual || backend.config_snapshot().check_updates {
+                run_check_once(&backend, manual).await;
             } else if backend.snapshot().update.is_some() {
-                backend.set_update(None);
+                backend.set_update_state(None, UpdateStatus::Idle);
             }
 
             tokio::select! {
@@ -151,23 +201,259 @@ pub fn spawn_update_checker(backend: Arc<DaemonBackend>) {
     });
 }
 
+#[cfg(target_os = "windows")]
+fn find_extracted_exe(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.eq_ignore_ascii_case("wattpeek.exe") {
+                    return Some(path);
+                }
+            }
+        } else if path.is_dir() {
+            if let Some(found) = find_extracted_exe(&path) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn download_and_prepare_windows_update(download_url: &str) -> Result<std::path::PathBuf, String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let validated_url = sanitize_download_url(download_url)
+        .ok_or_else(|| "Untrusted update download URL".to_string())?;
+    let target_exe =
+        std::env::current_exe().map_err(|e| format!("Failed to locate current executable: {e}"))?;
+
+    let update_dir = std::env::temp_dir().join("wattpeek_update");
+    let _ = std::fs::remove_dir_all(&update_dir);
+    std::fs::create_dir_all(&update_dir)
+        .map_err(|e| format!("Failed to create temp update dir: {e}"))?;
+
+    let zip_path = update_dir.join("WattPeek.zip");
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(60))
+        .build();
+    let resp = agent
+        .get(&validated_url)
+        .set(
+            "User-Agent",
+            concat!("WattPeek/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| format!("Download failed: {e}"))?;
+
+    let mut file =
+        std::fs::File::create(&zip_path).map_err(|e| format!("Failed to create zip file: {e}"))?;
+    let mut reader = resp.into_reader().take(MAX_ZIP_BYTES + 1);
+    let written =
+        std::io::copy(&mut reader, &mut file).map_err(|e| format!("Failed to write zip: {e}"))?;
+    drop(file);
+    if written == 0 || written > MAX_ZIP_BYTES {
+        return Err("Downloaded archive size is invalid".to_string());
+    }
+
+    let mut magic = [0u8; 4];
+    {
+        let mut f =
+            std::fs::File::open(&zip_path).map_err(|e| format!("Cannot read zip file: {e}"))?;
+        f.read_exact(&mut magic)
+            .map_err(|e| format!("Zip file truncated: {e}"))?;
+    }
+    if &magic != b"PK\x03\x04" {
+        return Err("Downloaded file is not a valid ZIP archive".to_string());
+    }
+
+    let extract_dir = update_dir.join("extract");
+    let ps_extract = format!(
+        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+        zip_path.display().to_string().replace('\'', "''"),
+        extract_dir.display().to_string().replace('\'', "''"),
+    );
+    let status = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &ps_extract,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| format!("Failed to extract archive: {e}"))?;
+    if !status.success() {
+        return Err("Archive extraction failed".to_string());
+    }
+
+    let new_exe = find_extracted_exe(&extract_dir)
+        .ok_or_else(|| "WattPeek.exe not found inside downloaded archive".to_string())?;
+
+    // Verify we have write permission next to target_exe before shutting down.
+    let staged_exe = target_exe.with_extension("exe.new");
+    std::fs::copy(&new_exe, &staged_exe)
+        .map_err(|e| format!("Cannot write to install folder (try updating manually): {e}"))?;
+
+    let pid = std::process::id();
+    let script_path = update_dir.join("apply_update.ps1");
+    let esc_target = target_exe.display().to_string().replace('\'', "''");
+    let esc_staged = staged_exe.display().to_string().replace('\'', "''");
+    let esc_dir = update_dir.display().to_string().replace('\'', "''");
+    let script = format!(
+        "$target = '{esc_target}'\n\
+         $staged = '{esc_staged}'\n\
+         $tmpDir = '{esc_dir}'\n\
+         try {{ Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue }} catch {{}}\n\
+         Start-Sleep -Milliseconds 300\n\
+         for ($i = 0; $i -lt 20; $i++) {{\n\
+           try {{\n\
+             Move-Item -LiteralPath $staged -Destination $target -Force -ErrorAction Stop\n\
+             break\n\
+           }} catch {{\n\
+             Start-Sleep -Milliseconds 300\n\
+           }}\n\
+         }}\n\
+         if (Test-Path -LiteralPath $target) {{\n\
+           Start-Process -FilePath $target\n\
+         }}\n\
+         Start-Sleep -Seconds 2\n\
+         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue\n"
+    );
+    std::fs::write(&script_path, script)
+        .map_err(|e| format!("Failed to write updater script: {e}"))?;
+
+    Ok(script_path)
+}
+
+#[cfg(target_os = "windows")]
+pub fn spawn_install_update(backend: Arc<DaemonBackend>) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let Some(info) = backend.snapshot().update else {
+        return;
+    };
+    let Some(download_url) = info.download_url else {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &info.url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        return;
+    };
+    if !backend.try_begin_update_install() {
+        return;
+    }
+    backend.set_update_status(UpdateStatus::Downloading);
+
+    tokio::spawn(async move {
+        let res =
+            tokio::task::spawn_blocking(move || download_and_prepare_windows_update(&download_url))
+                .await;
+
+        match res {
+            Ok(Ok(script_path)) => {
+                tracing::info!("Update downloaded and staged; launching updater script");
+                let spawn_res = std::process::Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-File",
+                    ])
+                    .arg(&script_path)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+                match spawn_res {
+                    Ok(_) => {
+                        backend.quit_all();
+                    }
+                    Err(err) => {
+                        backend.finish_update_install();
+                        backend.set_update_status(UpdateStatus::Error(format!(
+                            "Failed to launch updater: {err}"
+                        )));
+                    }
+                }
+            }
+            Ok(Err(err)) => {
+                tracing::warn!("Update install failed: {err}");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Error(err));
+            }
+            Err(err) => {
+                tracing::warn!("Update install task panicked: {err}");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Error(format!("Update task error: {err}")));
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn spawn_install_update(backend: Arc<DaemonBackend>) {
+    if let Some(info) = backend.snapshot().update {
+        let _ = std::process::Command::new("xdg-open")
+            .arg(&info.url)
+            .spawn();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_newer, parse_version, sanitize_release_url, RELEASES_PAGE_URL};
+    use super::{extract_tag_from_redirect_url, is_newer, parse_version, sanitize_download_url};
 
     #[test]
-    fn sanitize_release_url_validates_repo_prefix() {
-        let valid = "https://github.com/BeerLover47/WattPeek/releases/tag/v0.3.0";
-        assert_eq!(sanitize_release_url(valid), valid);
+    fn extract_tag_from_redirect_url_validates_repo_prefix_and_semver() {
         assert_eq!(
-            sanitize_release_url("https://evil.example/WattPeek/releases/tag/v0.3.0"),
-            RELEASES_PAGE_URL
+            extract_tag_from_redirect_url(
+                "https://github.com/BeerLover47/WattPeek/releases/tag/v1.0.0"
+            )
+            .as_deref(),
+            Some("v1.0.0")
         );
         assert_eq!(
-            sanitize_release_url("http://github.com/BeerLover47/WattPeek/releases"),
-            RELEASES_PAGE_URL
+            extract_tag_from_redirect_url(
+                "https://github.com/BeerLover47/WattPeek/releases/tag/v0.2.1?ref=latest"
+            )
+            .as_deref(),
+            Some("v0.2.1")
         );
-        assert_eq!(sanitize_release_url(""), RELEASES_PAGE_URL);
+        assert_eq!(
+            extract_tag_from_redirect_url("https://evil.example/WattPeek/releases/tag/v1.0.0"),
+            None
+        );
+        assert_eq!(
+            extract_tag_from_redirect_url(
+                "https://github.com/BeerLover47/WattPeek/releases/tag/not-a-version"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn sanitize_download_url_requires_repo_release_zip() {
+        let ok = "https://github.com/BeerLover47/WattPeek/releases/download/v1.0.0/WattPeek.zip";
+        assert_eq!(sanitize_download_url(ok).as_deref(), Some(ok));
+        assert_eq!(
+            sanitize_download_url("https://evil.example/WattPeek.zip"),
+            None
+        );
+        assert_eq!(
+            sanitize_download_url(
+                "https://github.com/BeerLover47/WattPeek/releases/download/v1.0.0/WattPeek.exe"
+            ),
+            None
+        );
     }
 
     #[test]
@@ -193,7 +479,6 @@ mod tests {
 
     #[test]
     fn is_newer_compares_semver_and_prereleases() {
-        // Major / minor / patch bumps.
         assert!(is_newer("V1.0.0", "0.9.9"));
         assert!(is_newer("v0.2.0", "0.1.9"));
         assert!(is_newer("0.2.1", "0.2.0"));
@@ -201,7 +486,6 @@ mod tests {
         assert!(!is_newer("0.1.9", "0.2.0"));
         assert!(!is_newer("0.2.0", "0.2.1"));
 
-        // Release vs prerelease and equal versions.
         assert!(is_newer("v0.2.0", "0.2.0-beta"));
         assert!(!is_newer("v0.2.0-beta", "0.2.0"));
         assert!(!is_newer("0.2.0", "0.2.0"));
@@ -210,12 +494,10 @@ mod tests {
         assert!(!is_newer("0.2.0-rc1", "0.2.0-beta"));
         assert!(is_newer("0.2.1-alpha", "0.2.0"));
 
-        // Build metadata does not alter precedence.
         assert!(!is_newer("0.2.0+build.2", "0.2.0+build.1"));
         assert!(is_newer("0.2.1+build.1", "0.2.0+build.99"));
         assert!(is_newer("V1.0.0+exp.sha", "1.0.0-rc.1+exp.sha"));
 
-        // Invalid inputs always return false.
         assert!(!is_newer("garbage", "0.2.0"));
         assert!(!is_newer("v0.2.0", "garbage"));
         assert!(!is_newer("0.2", "0.1.9"));

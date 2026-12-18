@@ -1,7 +1,9 @@
+use super::hud::open_url;
 use super::theme::{LayoutStyle, ThemePalette};
 use super::widgets::{action_pill_button, toggle_switch, ButtonColors};
 use super::WattPeekApp;
 use crate::i18n;
+use crate::ipc::{ClientMsg, UpdateInfo, UpdateStatus};
 #[cfg(target_os = "windows")]
 use battmon_core::TaskbarPosition;
 use battmon_core::{AppConfig, DiagnosticSnapshot, HotkeySpec, ProbeOutcome, UiLanguage, UiTheme};
@@ -109,6 +111,7 @@ fn format_diagnostic_report(diag: &DiagnosticSnapshot) -> String {
 }
 
 impl WattPeekApp {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_settings(
         &mut self,
         ui: &mut egui::Ui,
@@ -117,6 +120,8 @@ impl WattPeekApp {
         cfg: &AppConfig,
         autostart_enabled: bool,
         diagnostics: &DiagnosticSnapshot,
+        update: Option<&UpdateInfo>,
+        update_status: &UpdateStatus,
     ) {
         let lang = cfg.language;
         style.panel_frame(pal, false).show(ui, |ui| {
@@ -306,6 +311,11 @@ impl WattPeekApp {
             ) {
                 self.client
                     .update_config(|c| c.show_sleeping = show_sleeping);
+            }
+
+            let mut auto = autostart_enabled;
+            if toggle_switch(ui, pal, style, i18n::autostart(lang), &mut auto) {
+                self.client.set_autostart(auto);
             }
 
             #[cfg(target_os = "windows")]
@@ -519,6 +529,73 @@ impl WattPeekApp {
                     .update_config(|c| c.check_updates = check_updates);
             }
 
+            if *update_status == UpdateStatus::Downloading {
+                ui.label(
+                    RichText::new(i18n::update_downloading(lang))
+                        .size(11.5)
+                        .color(pal.primary_hover),
+                );
+            } else if let Some(info) = update {
+                let can_auto_install = cfg!(target_os = "windows") && info.download_url.is_some();
+                let install_label = i18n::update_install_now(lang, &info.version);
+                if action_pill_button(
+                    ui,
+                    style,
+                    &install_label,
+                    ButtonColors::primary(pal),
+                    Some(ui.available_width()),
+                )
+                .clicked()
+                {
+                    if can_auto_install {
+                        self.client.send(ClientMsg::InstallUpdate);
+                    } else {
+                        open_url(&info.url);
+                    }
+                }
+            } else {
+                let is_checking = *update_status == UpdateStatus::Checking;
+                let btn_label = if is_checking {
+                    i18n::update_checking(lang)
+                } else {
+                    i18n::check_updates_now(lang)
+                };
+                if ui
+                    .add_enabled_ui(!is_checking, |ui| {
+                        action_pill_button(
+                            ui,
+                            style,
+                            btn_label,
+                            ButtonColors::neutral(pal),
+                            Some(ui.available_width()),
+                        )
+                    })
+                    .inner
+                    .clicked()
+                {
+                    self.client.send(ClientMsg::CheckUpdatesNow);
+                }
+
+                match update_status {
+                    UpdateStatus::UpToDate => {
+                        ui.label(
+                            RichText::new(i18n::update_up_to_date(lang))
+                                .size(11.5)
+                                .color(pal.muted),
+                        );
+                    }
+                    UpdateStatus::Error(err) => {
+                        let danger = if pal.is_light {
+                            Color32::from_rgb(225, 29, 72)
+                        } else {
+                            Color32::from_rgb(251, 113, 133)
+                        };
+                        ui.label(RichText::new(err).size(11.0).color(danger));
+                    }
+                    _ => {}
+                }
+            }
+
             ui.add_space(4.0);
             LayoutStyle::draw_divider(ui, pal);
             ui.add_space(2.0);
@@ -548,11 +625,6 @@ impl WattPeekApp {
                     let mut demo = cfg.demo_mode;
                     if toggle_switch(ui, pal, style, i18n::demo_mode_label(lang), &mut demo) {
                         self.client.update_config(|c| c.demo_mode = demo);
-                    }
-
-                    let mut auto = autostart_enabled;
-                    if toggle_switch(ui, pal, style, i18n::autostart(lang), &mut auto) {
-                        self.client.set_autostart(auto);
                     }
 
                     let mut low_thresh = cfg.low_threshold;
@@ -630,32 +702,53 @@ impl WattPeekApp {
         diag: &DiagnosticSnapshot,
     ) {
         style.panel_frame(pal, false).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(i18n::diag_providers(lang))
-                        .size(9.5)
-                        .strong()
-                        .color(pal.muted),
+            ui.label(
+                RichText::new(i18n::diag_providers(lang))
+                    .size(10.5)
+                    .strong()
+                    .color(pal.muted),
+            );
+            ui.add_space(4.0);
+            let now = ui.input(|i| i.time);
+            let copied = self
+                .diag_copied_until
+                .map(|until| now < until)
+                .unwrap_or(false);
+            let full_w = ui.available_width();
+            if action_pill_button(
+                ui,
+                style,
+                i18n::diag_request_device(lang),
+                ButtonColors::primary(pal),
+                Some(full_w),
+            )
+            .on_hover_text(i18n::diag_request_device_tooltip(lang))
+            .clicked()
+            {
+                ui.ctx().copy_text(format_diagnostic_report(diag));
+                self.diag_copied_until = Some(now + 3.0);
+                open_url(
+                    "https://github.com/BeerLover47/WattPeek/issues/new?title=Device+support+request&body=Device+model%3A+%0AOS%3A+%0A%0APaste+copied+WattPeek+diagnostics+below+%28Ctrl%2BV%29%3A%0A%60%60%60%0A%0A%60%60%60",
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let now = ui.input(|i| i.time);
-                    let copied = self
-                        .diag_copied_until
-                        .map(|until| now < until)
-                        .unwrap_or(false);
-                    let btn_text = if copied {
-                        i18n::diag_copied(lang)
-                    } else {
-                        i18n::diag_copy_report(lang)
-                    };
-                    if action_pill_button(ui, style, btn_text, ButtonColors::neutral(pal), None)
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(format_diagnostic_report(diag));
-                        self.diag_copied_until = Some(now + 2.0);
-                    }
-                });
-            });
+            }
+
+            let btn_text = if copied {
+                i18n::diag_copied(lang)
+            } else {
+                i18n::diag_copy_report(lang)
+            };
+            if action_pill_button(
+                ui,
+                style,
+                btn_text,
+                ButtonColors::neutral(pal),
+                Some(full_w),
+            )
+            .clicked()
+            {
+                ui.ctx().copy_text(format_diagnostic_report(diag));
+                self.diag_copied_until = Some(now + 2.0);
+            }
 
             ui.add_space(4.0);
             if diag.providers.is_empty() {

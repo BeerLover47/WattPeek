@@ -160,7 +160,7 @@ pub fn spawn_tray(_backend: std::sync::Arc<crate::backend::DaemonBackend>) {}
 
 #[cfg(test)]
 mod tests {
-    use super::icons::{render_app_logo_rgba, render_symbolic_rgba};
+    use super::icons::{render_app_logo_low_rgba, render_app_logo_rgba, render_symbolic_rgba};
     use super::*;
     use battmon_core::ConnectionKind;
 
@@ -209,6 +209,20 @@ mod tests {
         let (rgba, w, h) = render_app_logo_rgba();
         assert!(w >= 24 && h >= 24);
         assert_eq!(rgba.len(), (w * h * 4) as usize);
+
+        let (low_rgba, lw, lh) = render_app_logo_low_rgba();
+        assert_eq!((lw, lh), (w, h));
+        assert_eq!(low_rgba.len(), rgba.len());
+        let red_pixels = low_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] > 100 && px[0] > px[1].saturating_add(80))
+            .count();
+        assert!(
+            red_pixels > 50,
+            "expected red alert emblem pixels in low-battery Raiju logo, got {red_pixels}"
+        );
     }
 
     #[test]

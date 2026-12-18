@@ -242,6 +242,18 @@ pub fn diag_copy_report(lang: UiLanguage) -> &'static str {
     tr(lang, "Copy report", "Копировать отчёт")
 }
 
+pub fn diag_request_device(lang: UiLanguage) -> &'static str {
+    tr(lang, "Request device", "Запросить поддержку")
+}
+
+pub fn diag_request_device_tooltip(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Copies diagnostics to clipboard and opens a GitHub device request issue",
+        "Копирует диагностику в буфер и открывает форму запроса на GitHub",
+    )
+}
+
 pub fn diag_empty_summary(lang: UiLanguage) -> &'static str {
     tr(
         lang,
@@ -449,9 +461,43 @@ pub fn hotkey_linux_hint(lang: UiLanguage) -> &'static str {
 pub fn check_updates_daily(lang: UiLanguage) -> &'static str {
     tr(
         lang,
-        "Check for updates (daily)",
-        "Проверять обновления (раз в день)",
+        "Check for updates automatically",
+        "Проверять обновления автоматически",
     )
+}
+
+pub fn check_updates_now(lang: UiLanguage) -> &'static str {
+    tr(lang, "Check for updates", "Проверить обновления")
+}
+
+pub fn update_checking(lang: UiLanguage) -> &'static str {
+    tr(lang, "Checking…", "Проверка…")
+}
+
+pub fn update_up_to_date(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "You are on the latest version",
+        "Установлена последняя версия",
+    )
+}
+
+pub fn update_downloading(lang: UiLanguage) -> &'static str {
+    tr(lang, "Downloading update…", "Загрузка обновления…")
+}
+
+pub fn update_install_now(lang: UiLanguage, version: &str) -> String {
+    match lang {
+        UiLanguage::En => format!("Install {version}"),
+        UiLanguage::Ru => format!("Установить {version}"),
+    }
+}
+
+pub fn update_click_to_install(lang: UiLanguage, version: &str) -> String {
+    match lang {
+        UiLanguage::En => format!("Click to download and install {version}"),
+        UiLanguage::Ru => format!("Нажмите, чтобы скачать и установить {version}"),
+    }
 }
 
 pub fn update_available(lang: UiLanguage, version: &str) -> String {

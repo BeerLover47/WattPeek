@@ -12,6 +12,20 @@ use std::time::Duration;
 pub struct UpdateInfo {
     pub version: String,
     pub url: String,
+    #[serde(default)]
+    pub download_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", content = "detail", rename_all = "snake_case")]
+pub enum UpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available,
+    Downloading,
+    Error(String),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -26,6 +40,8 @@ pub struct SnapshotDto {
     pub histories: HashMap<String, Vec<(u64, u8)>>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
+    #[serde(default)]
+    pub update_status: UpdateStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +53,8 @@ pub enum ClientMsg {
     UpdateConfig(AppConfig),
     SetAutostart(bool),
     RefreshNow,
+    CheckUpdatesNow,
+    InstallUpdate,
     HideToTray,
     QuitAll,
 }
@@ -116,6 +134,7 @@ impl HudClient {
                 diagnostics: DiagnosticSnapshot::default(),
                 histories: HashMap::new(),
                 update: None,
+                update_status: UpdateStatus::Idle,
             }),
             ctx: Mutex::new(None),
             restore_full_hud: AtomicBool::new(false),
@@ -284,6 +303,10 @@ mod tests {
         let update = UpdateInfo {
             version: "v0.3.0".to_string(),
             url: "https://github.com/BeerLover47/WattPeek/releases/tag/v0.3.0".to_string(),
+            download_url: Some(
+                "https://github.com/BeerLover47/WattPeek/releases/download/v0.3.0/WattPeek.zip"
+                    .to_string(),
+            ),
         };
 
         let original = SnapshotDto {
@@ -293,6 +316,7 @@ mod tests {
             diagnostics: DiagnosticSnapshot::default(),
             histories: histories.clone(),
             update: Some(update.clone()),
+            update_status: UpdateStatus::Available,
         };
 
         let json = serde_json::to_string(&original).expect("SnapshotDto should serialize");

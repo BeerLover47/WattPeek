@@ -1,8 +1,8 @@
-use super::icons::render_app_logo_rgba;
+use super::icons::{render_app_logo_low_rgba, render_app_logo_rgba};
 use super::{format_tray_device_label, format_win_tooltip};
 use crate::backend::DaemonBackend;
 use crate::i18n;
-use battmon_core::{DeviceBattery, UiLanguage, UiTheme};
+use battmon_core::{ChargingState, DeviceBattery, UiLanguage, UiTheme};
 use std::sync::Arc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -15,6 +15,15 @@ const WM_TRAY_REFRESH: u32 = WM_APP + 1;
 
 fn is_light_theme(theme: UiTheme) -> bool {
     matches!(theme, UiTheme::Light | UiTheme::MintLight)
+}
+
+fn has_low_battery_device(devices: &[DeviceBattery], low_threshold: u8) -> bool {
+    devices.iter().any(|d| {
+        !d.hidden
+            && !d.sleeping
+            && d.charging != ChargingState::Charging
+            && d.percent.is_some_and(|p| p <= low_threshold)
+    })
 }
 
 /// Syncs the native Win32 tray context menu (`TrackPopupMenu`) with WattPeek's dark/light theme
@@ -106,6 +115,7 @@ fn refresh_windows_tray(
     last_tooltip: &mut String,
     last_menu_sig: &mut Vec<String>,
     last_light_theme: &mut bool,
+    last_low_battery: &mut bool,
 ) {
     let snap = backend.snapshot();
     let lang = snap.config.language;
@@ -113,6 +123,19 @@ fn refresh_windows_tray(
     if *last_light_theme != light {
         apply_win32_menu_theme(light);
         *last_light_theme = light;
+    }
+
+    let low_batt = has_low_battery_device(&snap.devices, snap.config.low_threshold);
+    if *last_low_battery != low_batt {
+        let (rgba, w, h) = if low_batt {
+            render_app_logo_low_rgba()
+        } else {
+            render_app_logo_rgba()
+        };
+        if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
+            let _ = tray.set_icon(Some(icon));
+        }
+        *last_low_battery = low_batt;
     }
 
     let tooltip = format_win_tooltip(&snap.devices, lang);
@@ -160,8 +183,13 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
             lang,
         );
         let mut last_tooltip = initial_tooltip.clone();
+        let mut last_low_battery = has_low_battery_device(&snap.devices, snap.config.low_threshold);
 
-        let (rgba, w, h) = render_app_logo_rgba();
+        let (rgba, w, h) = if last_low_battery {
+            render_app_logo_low_rgba()
+        } else {
+            render_app_logo_rgba()
+        };
         let mut builder = TrayIconBuilder::new()
             .with_menu(Box::new(initial_menu))
             .with_menu_on_left_click(true)
@@ -200,6 +228,7 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
                             &mut last_tooltip,
                             &mut last_menu_sig,
                             &mut last_light_theme,
+                            &mut last_low_battery,
                         );
                     }
                     continue;

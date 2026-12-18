@@ -703,6 +703,7 @@ mod platform {
         last_light: bool,
         last_dpi: u32,
         last_rect: (i32, i32, i32, i32),
+        empty_since: Option<std::time::Instant>,
         mouse_down: bool,
         dragging: bool,
         drag_down_cursor_x: i32,
@@ -720,6 +721,7 @@ mod platform {
                 last_light: false,
                 last_dpi: 0,
                 last_rect: (0, 0, 0, 0),
+                empty_since: None,
                 mouse_down: false,
                 dragging: false,
                 drag_down_cursor_x: 0,
@@ -751,9 +753,15 @@ mod platform {
 
             let items = collect_widget_items(&snap.devices);
             if items.is_empty() {
-                self.hide(hwnd);
+                // Grace period (~1.2s) before hiding so transient empty states (e.g. toggling
+                // Demo mode off while real providers refresh) never cause the widget to flicker.
+                let since = *self.empty_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= std::time::Duration::from_millis(1200) {
+                    self.hide(hwnd);
+                }
                 return;
             }
+            self.empty_since = None;
 
             let Some(geom) = query_taskbar_geometry(hwnd) else {
                 self.hide(hwnd);

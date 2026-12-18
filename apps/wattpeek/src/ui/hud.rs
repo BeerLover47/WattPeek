@@ -7,7 +7,7 @@ use super::widgets::{
 };
 use super::WattPeekApp;
 use crate::i18n;
-use crate::ipc::{ClientMsg, UpdateInfo};
+use crate::ipc::{ClientMsg, UpdateInfo, UpdateStatus};
 #[cfg(target_os = "windows")]
 use battmon_core::OverlayPosition;
 use battmon_core::{AppConfig, ChargingState, DeviceBattery, UiLanguage};
@@ -710,6 +710,7 @@ impl WattPeekApp {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_footer(
         &self,
         ui: &mut egui::Ui,
@@ -718,6 +719,7 @@ impl WattPeekApp {
         cfg: &AppConfig,
         devices: &[DeviceBattery],
         update: Option<&UpdateInfo>,
+        update_status: &UpdateStatus,
     ) {
         let lang = cfg.language;
         let count = devices.iter().filter(|d| !d.hidden).count();
@@ -740,24 +742,42 @@ impl WattPeekApp {
                 }
                 ui.label(ver_rt);
 
-                if let Some(update) = update {
+                if *update_status == UpdateStatus::Downloading {
+                    let mut dl_rt = RichText::new(i18n::update_downloading(lang))
+                        .size(11.5)
+                        .color(pal.primary_hover);
+                    if style.use_mono_labels {
+                        dl_rt = dl_rt.monospace();
+                    }
+                    ui.label(dl_rt);
+                } else if let Some(update) = update {
                     let mut upd_rt = RichText::new(format!("⬆ {}", update.version))
                         .size(11.5)
                         .color(pal.primary_hover);
                     if style.use_mono_labels {
                         upd_rt = upd_rt.monospace();
                     }
-                    let hover = format!(
-                        "{}\n{}",
-                        i18n::update_available(lang, &update.version),
-                        update.url
-                    );
+                    let can_auto_install =
+                        cfg!(target_os = "windows") && update.download_url.is_some();
+                    let hover = if can_auto_install {
+                        i18n::update_click_to_install(lang, &update.version)
+                    } else {
+                        format!(
+                            "{}\n{}",
+                            i18n::update_available(lang, &update.version),
+                            update.url
+                        )
+                    };
                     let resp = ui
                         .add(egui::Label::new(upd_rt).truncate().sense(Sense::click()))
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(hover);
                     if resp.clicked() {
-                        open_url(&update.url);
+                        if can_auto_install {
+                            self.client.send(ClientMsg::InstallUpdate);
+                        } else {
+                            open_url(&update.url);
+                        }
                     }
                 }
             });
@@ -910,7 +930,7 @@ fn render_window_pill(
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn open_url(url: &str) {
+pub(super) fn open_url(url: &str) {
     if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return;
     }

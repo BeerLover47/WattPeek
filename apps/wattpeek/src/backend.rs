@@ -1,5 +1,5 @@
 use crate::i18n;
-use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto, UpdateInfo};
+use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto, UpdateInfo, UpdateStatus};
 use battmon_core::{
     AppConfig, BatteryProvider, ChargingState, DeviceAggregator, DeviceBattery, DiagnosticSnapshot,
     MockProvider, NotificationEvent, ProbeEntry, ProviderStatus, UiLanguage,
@@ -34,6 +34,9 @@ pub struct DaemonBackend {
     diagnostics: RwLock<DiagnosticSnapshot>,
     histories: RwLock<HashMap<String, Vec<(u64, u8)>>>,
     update: RwLock<Option<UpdateInfo>>,
+    update_status: RwLock<UpdateStatus>,
+    manual_update_check: AtomicBool,
+    installing_update: AtomicBool,
     hud_child: Mutex<Option<Child>>,
     ipc_port: Mutex<u16>,
     wake_poll: Notify,
@@ -97,6 +100,9 @@ impl DaemonBackend {
             diagnostics: RwLock::new(DiagnosticSnapshot::default()),
             histories: RwLock::new(initial_histories),
             update: RwLock::new(None),
+            update_status: RwLock::new(UpdateStatus::Idle),
+            manual_update_check: AtomicBool::new(false),
+            installing_update: AtomicBool::new(false),
             hud_child: Mutex::new(None),
             ipc_port: Mutex::new(0),
             wake_poll: Notify::new(),
@@ -127,16 +133,52 @@ impl DaemonBackend {
                 .unwrap_or_default(),
             histories: self.histories.read().map(|g| g.clone()).unwrap_or_default(),
             update: self.update.read().map(|g| g.clone()).unwrap_or_default(),
+            update_status: self
+                .update_status
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_default(),
         }
     }
 
-    pub fn set_update(&self, info: Option<UpdateInfo>) {
+    pub fn set_update_state(&self, info: Option<UpdateInfo>, status: UpdateStatus) {
         if let Ok(mut guard) = self.update.write() {
             *guard = info;
+        }
+        if let Ok(mut guard) = self.update_status.write() {
+            *guard = status;
         }
         let _ = self
             .server_tx
             .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+    }
+
+    pub fn set_update_status(&self, status: UpdateStatus) {
+        if let Ok(mut guard) = self.update_status.write() {
+            *guard = status;
+        }
+        let _ = self
+            .server_tx
+            .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+    }
+
+    pub fn trigger_manual_update_check(&self) {
+        self.manual_update_check.store(true, Ordering::Relaxed);
+        self.update_wake.notify_one();
+    }
+
+    pub fn take_manual_update_check(&self) -> bool {
+        self.manual_update_check.swap(false, Ordering::Relaxed)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn try_begin_update_install(&self) -> bool {
+        !self.installing_update.swap(true, Ordering::SeqCst)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn finish_update_install(&self) {
+        self.installing_update.store(false, Ordering::SeqCst);
     }
 
     pub fn config_snapshot(&self) -> AppConfig {
@@ -145,17 +187,29 @@ impl DaemonBackend {
 
     pub fn set_config(&self, cfg: AppConfig) {
         let clean = cfg.sanitized();
-        let (demo_changed, hotkey_changed, check_updates_changed) = self
+        let (demo_changed, hotkey_changed, check_updates_changed, needs_poll) = self
             .config
             .read()
             .map(|g| {
+                let demo = g.demo_mode != clean.demo_mode;
+                let poll = demo
+                    || g.show_sleeping != clean.show_sleeping
+                    || g.show_device_names != clean.show_device_names
+                    || g.fast_polling != clean.fast_polling
+                    || g.poll_interval_secs != clean.poll_interval_secs
+                    || g.low_threshold != clean.low_threshold
+                    || g.critical_threshold != clean.critical_threshold
+                    || g.notifications_enabled != clean.notifications_enabled
+                    || g.notify_full_charge != clean.notify_full_charge
+                    || g.hidden_devices != clean.hidden_devices;
                 (
-                    g.demo_mode != clean.demo_mode,
+                    demo,
                     g.hotkey != clean.hotkey || g.hotkey_enabled != clean.hotkey_enabled,
                     g.check_updates != clean.check_updates,
+                    poll,
                 )
             })
-            .unwrap_or((false, false, false));
+            .unwrap_or((false, false, false, true));
         if let Ok(mut guard) = self.config.write() {
             *guard = clean.clone();
         }
@@ -163,12 +217,7 @@ impl DaemonBackend {
             if clean.check_updates {
                 self.update_wake.notify_one();
             } else {
-                if let Ok(mut guard) = self.update.write() {
-                    *guard = None;
-                }
-                let _ = self
-                    .server_tx
-                    .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+                self.set_update_state(None, UpdateStatus::Idle);
             }
         }
         if hotkey_changed {
@@ -193,7 +242,13 @@ impl DaemonBackend {
             warn!("Failed to persist config: {err}");
         }
         self.tray_wake.notify_waiters();
-        self.trigger_refresh();
+        if needs_poll {
+            self.trigger_refresh();
+        } else {
+            let _ = self
+                .server_tx
+                .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+        }
     }
 
     pub fn update_config(&self, f: impl FnOnce(&mut AppConfig)) {
@@ -587,6 +642,11 @@ impl DaemonBackend {
             diagnostics: diag,
             histories,
             update: self.update.read().map(|g| g.clone()).unwrap_or_default(),
+            update_status: self
+                .update_status
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_default(),
         };
         let _ = self
             .server_tx
@@ -725,6 +785,8 @@ impl DaemonBackend {
                     let _ = tx_out.send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
                 }
                 ClientMsg::RefreshNow => backend.trigger_refresh(),
+                ClientMsg::CheckUpdatesNow => backend.trigger_manual_update_check(),
+                ClientMsg::InstallUpdate => crate::updater::spawn_install_update(backend.clone()),
                 ClientMsg::HideToTray => backend.hide_hud(),
                 ClientMsg::QuitAll => backend.quit_all(),
             }

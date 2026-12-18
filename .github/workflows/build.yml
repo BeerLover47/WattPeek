@@ -35,7 +35,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          $stage = "dist\WattPeek-windows-x64"
+          $stage = "dist\WattPeek"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target\release\wattpeek.exe "$stage\WattPeek.exe"
           Copy-Item README.md, README.ru.md, LICENSE $stage

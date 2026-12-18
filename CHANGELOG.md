@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.0] - 2026-12-18
+
+### Added
+- **Raiju Brand Identity & Low-Battery Alert Tray** — new geometric Raiju lightning-fox logo (`icon.png`, `icon_64.png`, animated `docs/logo-raiju.png`) with a matching calm **Deep Teal (`#0d9488`)** default `Graphite` palette; the Windows system tray Raiju icon automatically turns crimson red when any active device drops to or below the low-battery threshold.
+- **1-Click Windows Auto-Updater & Manual Update Check** — rate-limit-free GitHub release detection (via `/releases/latest` redirect every 2 hours), a **Check for updates** button with live status in Settings, and 1-click self-update on Windows (downloads `WattPeek.zip`, swaps `WattPeek.exe`, and relaunches automatically).
+- **Request Device Support** — one-click button in **Settings → Advanced → Diagnostics** that copies your hardware probe report to the clipboard and opens a pre-filled GitHub device request issue.
+
+### Changed
+- **Cleaner Windows Archive & Rebuilt README** — renamed the inner folder inside `WattPeek.zip` from `WattPeek-windows-x64` to `WattPeek`, streamlined `README.md` / `README.ru.md` with an animated Raiju header, and added bilingual Russian release notes (`CHANGELOG.ru.md`) to GitHub Releases.
+
+### Fixed
+- **Taskbar Widget Flicker** — added a 1.2s empty-list grace period in the Windows taskbar widget and avoided redundant full hardware polls on UI-only config edits, eliminating flicker when toggling Demo mode.
+
 ## [v0.2.1] - 2026-12-18
 
 ### Added

@@ -413,6 +413,8 @@ impl eframe::App for WattPeekApp {
                             cfg,
                             autostart_enabled,
                             &snap.diagnostics,
+                            snap.update.as_ref(),
+                            &snap.update_status,
                         );
                     });
                     self.settings_scroll = settings_scroll;
@@ -421,7 +423,15 @@ impl eframe::App for WattPeekApp {
                 }
 
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    self.render_footer(ui, &pal, style, cfg, &snap.devices, snap.update.as_ref());
+                    self.render_footer(
+                        ui,
+                        &pal,
+                        style,
+                        cfg,
+                        &snap.devices,
+                        snap.update.as_ref(),
+                        &snap.update_status,
+                    );
                 });
             });
 

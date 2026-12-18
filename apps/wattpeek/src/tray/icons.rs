@@ -136,3 +136,26 @@ pub(super) fn render_app_logo_rgba() -> (Vec<u8>, u32, u32) {
     }
     (render_symbolic_rgba(TrayGlyph::Battery), 24, 24)
 }
+
+/// Renders a crimson-red alert variant of the Raiju app logo for the Windows tray
+/// when any active device drops to or below the low-battery threshold.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) fn render_app_logo_low_rgba() -> (Vec<u8>, u32, u32) {
+    let (mut rgba, w, h) = render_app_logo_rgba();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
+        if a == 0 {
+            continue;
+        }
+        // Shift emerald/cyan Raiju emblem pixels to fiery crimson while preserving
+        // the dark rounded tile background and crisp white eye.
+        let max_gb = g.max(b);
+        if max_gb > r.saturating_add(18) && max_gb > 60 {
+            let v = max_gb as f32 / 255.0;
+            px[0] = (248.0 * v.powf(0.75)).clamp(0.0, 255.0) as u8;
+            px[1] = (52.0 * v).clamp(0.0, 255.0) as u8;
+            px[2] = (82.0 * v).clamp(0.0, 255.0) as u8;
+        }
+    }
+    (rgba, w, h)
+}
