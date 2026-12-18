@@ -28,15 +28,11 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: os
     attributes:
       label: Operating system / ОС
-      options:
-        - Windows 11
-        - Windows 10
-        - Ubuntu / Debian Linux
-        - Other Linux
+      placeholder: e.g. Windows 11, Ubuntu 24.04
     validations:
       required: true
 
