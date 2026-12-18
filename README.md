@@ -75,6 +75,7 @@
 | **Razer HID** | Viper, DeathAdder, Basilisk, Barracuda X (2.4GHz & USB) |
 | **SteelSeries HID** | Arctis Nova 5 / 7 / Pro, Classic Arctis |
 | **LAMZU Aurora & Compx** | LAMZU Maya X / Thorn / Atlantis (8K dongle), Compx 2.4G mice & keyboards (AULA F75) |
+| **Rongyuan & SONiX 2.4G** | AJAZZ (AJ159 / AJ179 / AK820 / AK980), Attack Shark, Akko, MonsGeek, Type 84 Magnetic Pro, AULA F87/F108 |
 | **Corsair, HyperX & Gamepads** | Corsair Void/Bragi, HyperX Cloud Flight/II/Alpha, Xbox (XInput/GIP), DualSense / DS4 |
 
 Device missing? Open **Settings → Advanced → Diagnostics → Request device** — it copies your probe report and opens a pre-filled GitHub issue.

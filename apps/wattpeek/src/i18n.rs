@@ -91,20 +91,16 @@ pub fn language_label(lang: UiLanguage) -> &'static str {
 }
 
 pub fn silent_notifications(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "Silent low-battery alerts",
-        "Тихие уведомления о разряде",
-    )
+    tr(lang, "Low-battery alerts", "Уведомления о разряде")
 }
 
 pub fn notifications_hint(lang: UiLanguage, threshold: u8) -> String {
     match lang {
         UiLanguage::En => {
-            format!("Delivered silently to the notification center below {threshold}%.")
+            format!("Notify when a device drops to or below {threshold}%.")
         }
         UiLanguage::Ru => {
-            format!("Приходят без звука в центр уведомлений при заряде ниже {threshold}%.")
+            format!("Уведомлять, когда заряд устройства падает до {threshold}% и ниже.")
         }
     }
 }

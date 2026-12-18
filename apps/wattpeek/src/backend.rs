@@ -1,15 +1,13 @@
-use crate::i18n;
 use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto, UpdateInfo, UpdateStatus};
 use battmon_core::{
     AppConfig, BatteryProvider, ChargingState, DeviceAggregator, DeviceBattery, DiagnosticSnapshot,
-    MockProvider, NotificationEvent, ProbeEntry, ProviderStatus, UiLanguage,
+    MockProvider, ProbeEntry, ProviderStatus,
 };
 use battmon_providers_hid::HidBatteryProvider;
 use battmon_providers_linux::{BluezProvider, SysfsPowerProvider, UPowerProvider};
 use battmon_providers_windows::{
     WindowsBleGattProvider, WindowsPnpProvider, WindowsXInputProvider,
 };
-use notify_rust::{Notification, Urgency};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -632,7 +630,7 @@ impl DaemonBackend {
         }
 
         for alert in alerts {
-            Self::dispatch_notification(&alert, cfg.language);
+            crate::notifications::dispatch(alert, cfg.language);
         }
 
         let dto = SnapshotDto {
@@ -655,32 +653,8 @@ impl DaemonBackend {
         dto
     }
 
-    fn dispatch_notification(event: &NotificationEvent, lang: UiLanguage) {
-        let (summary, body) = i18n::notification_text(event, lang);
-        let urgency = match event {
-            NotificationEvent::LowBattery {
-                is_critical: true, ..
-            } => Urgency::Critical,
-            NotificationEvent::LowBattery {
-                is_critical: false, ..
-            }
-            | NotificationEvent::FullCharge { .. } => Urgency::Normal,
-        };
-        let mut n = Notification::new();
-        n.appname("WattPeek")
-            .summary(&summary)
-            .body(&body)
-            .urgency(urgency);
-
-        #[cfg(target_os = "linux")]
-        n.hint(notify_rust::Hint::SuppressSound(true));
-
-        if let Err(err) = n.show() {
-            warn!("Failed to display desktop notification: {err}");
-        }
-    }
-
     pub async fn run_daemon_loop(self: Arc<Self>, open_hud_on_start: bool) {
+        crate::notifications::init();
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback IPC");

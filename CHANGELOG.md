@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.0.2] - 2026-12-18
+
+### Added
+- Support for **Rongyuan 2.4G** wireless receivers (AJAZZ 2.4G 8K `3151:5007`, AJ159/AJ179, Attack Shark, Akko, MonsGeek, and ~90 compatible dongles).
+- Support for **SONiX 2.4G** wireless keyboard dongles (Type 84 Magnetic Pro `0C45:FEFE`, AJAZZ AK820/AK980, AULA F87/F108, and compatible `FF60:0061` boards).
+
+### Fixed
+- Windows notifications now come from **WattPeek** with the Raiju icon and default system sound (instead of silent Windows PowerShell toasts).
+- 100% charge notifications now work even when low-battery alerts are turned off, and fire reliably when a device stops charging right at 100%.
+- Renamed "Silent low-battery alerts" to "Low-battery alerts" so it's clear what the toggle actually controls, and stopped demo devices from firing notifications.
+
 ## [v1.0.1] - 2026-12-18
 
 ### Fixed

@@ -5,6 +5,7 @@ mod backend;
 mod hotkey;
 mod i18n;
 mod ipc;
+mod notifications;
 mod taskbar_widget;
 mod tray;
 mod ui;
@@ -284,6 +285,7 @@ fn main() -> eframe::Result<()> {
     let mut start_with_hud = true;
     let mut wake_action = ipc::WakeAction::Show;
     let mut run_diag_once = false;
+    let mut run_test_notify = false;
     let mut args = raw_args.into_iter();
     while let Some(flag) = args.next() {
         if flag == "--hud" {
@@ -302,7 +304,22 @@ fn main() -> eframe::Result<()> {
             wake_action = ipc::WakeAction::Toggle;
         } else if flag == "--diag" {
             run_diag_once = true;
+        } else if flag == "--test-notify" {
+            run_test_notify = true;
         }
+    }
+
+    if run_test_notify {
+        let cfg = DaemonBackend::new().config_snapshot();
+        let sample = battmon_core::NotificationEvent::FullCharge {
+            device_id: "test:wattpeek".into(),
+            device_name: "WattPeek".into(),
+        };
+        if let Err(err) = notifications::show_sync(&sample, cfg.language) {
+            eprintln!("Notification failed: {err}");
+            std::process::exit(1);
+        }
+        return Ok(());
     }
 
     if run_diag_once {

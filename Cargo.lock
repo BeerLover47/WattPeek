@@ -214,7 +214,7 @@ checksum = "868a8681ed3a19fae3e302c705b1cabf5be53278cc8720a9b82e9805c9ab171d"
 
 [[package]]
 name = "battmon-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "battmon-providers-hid"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "battmon-core",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "battmon-providers-linux"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "battmon-core",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "battmon-providers-windows"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "battmon-core",
@@ -3807,7 +3807,7 @@ dependencies = [
 
 [[package]]
 name = "wattpeek"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "battmon-core",
  "battmon-providers-hid",

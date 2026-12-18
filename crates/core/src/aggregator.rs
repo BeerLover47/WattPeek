@@ -96,6 +96,7 @@ pub fn analyze_discharge(history: &[(u64, u8)], current_percent: Option<u8>) -> 
 struct AlertState {
     low_sent: bool,
     critical_sent: bool,
+    seen_charging: bool,
     seen_charging_or_below_full: bool,
     full_sent: bool,
 }
@@ -389,18 +390,25 @@ impl DeviceAggregator {
         percent: u8,
         config: &AppConfig,
     ) -> Option<NotificationEvent> {
-        if dev.sleeping {
+        if dev.sleeping || dev.id.starts_with("mock:") {
             return None;
         }
 
         let state = self.alerts.entry(dev.id.clone()).or_default();
 
+        if dev.charging == ChargingState::Charging {
+            state.seen_charging = true;
+        }
+
         if percent < FULL_CHARGE_RESET_THRESHOLD {
             state.full_sent = false;
+            if dev.charging != ChargingState::Charging {
+                state.seen_charging = false;
+            }
         }
 
         let is_full = dev.charging == ChargingState::Full
-            || (dev.charging == ChargingState::Charging && percent >= 100);
+            || (percent >= 100 && (dev.charging == ChargingState::Charging || state.seen_charging));
 
         if is_full {
             if percent
@@ -415,12 +423,11 @@ impl DeviceAggregator {
             }
             if state.seen_charging_or_below_full
                 && !state.full_sent
-                && config.notifications_enabled
                 && config.notify_full_charge
                 && !dev.hidden
-                && !dev.id.starts_with("mock:")
             {
                 state.full_sent = true;
+                state.seen_charging = false;
                 state.seen_charging_or_below_full = false;
                 return Some(NotificationEvent::FullCharge {
                     device_id: dev.id.clone(),
@@ -1067,5 +1074,83 @@ mod tests {
             exported.get("hid:mouse"),
             Some(&vec![(now - seven_days, 90), (now - 3600, 80), (now, 75)])
         );
+    }
+
+    #[test]
+    fn full_charge_fires_independently_of_low_battery_toggle() {
+        let mut agg = DeviceAggregator::new();
+        let cfg = AppConfig {
+            notifications_enabled: false,
+            notify_full_charge: true,
+            ..Default::default()
+        };
+
+        let mut charging = make_dev(
+            "steelseries:hs1",
+            Some("Arctis Nova 5"),
+            DeviceCategory::Headphones,
+            96,
+            "hid",
+            100,
+        );
+        charging.charging = ChargingState::Charging;
+        let (_, alerts1) = agg.ingest_at(vec![charging], &cfg, 100);
+        assert!(alerts1.is_empty());
+
+        let mut full = make_dev(
+            "steelseries:hs1",
+            Some("Arctis Nova 5"),
+            DeviceCategory::Headphones,
+            100,
+            "hid",
+            200,
+        );
+        full.charging = ChargingState::Full;
+        let (_, alerts2) = agg.ingest_at(vec![full], &cfg, 200);
+        assert_eq!(alerts2.len(), 1);
+        assert!(matches!(alerts2[0], NotificationEvent::FullCharge { .. }));
+    }
+
+    #[test]
+    fn full_charge_fires_when_charging_cuts_off_to_discharging_at_100() {
+        let mut agg = DeviceAggregator::new();
+        let cfg = AppConfig::default();
+
+        // Already unplugged at 100% on startup must NOT spuriously fire FullCharge.
+        let initial_100 = make_dev("hid:m0", None, DeviceCategory::Mouse, 100, "hid", 50);
+        let (_, alerts0) = agg.ingest_at(vec![initial_100], &cfg, 50);
+        assert!(alerts0.is_empty());
+
+        // Actively charging at 98%, then controller stops charging at 100% and reports Discharging.
+        let mut charging = make_dev("hid:m1", None, DeviceCategory::Mouse, 98, "hid", 100);
+        charging.charging = ChargingState::Charging;
+        let (_, alerts1) = agg.ingest_at(vec![charging], &cfg, 100);
+        assert!(alerts1.is_empty());
+
+        let finished = make_dev("hid:m1", None, DeviceCategory::Mouse, 100, "hid", 200);
+        let (_, alerts2) = agg.ingest_at(vec![finished], &cfg, 200);
+        assert_eq!(alerts2.len(), 1);
+        assert!(matches!(alerts2[0], NotificationEvent::FullCharge { .. }));
+
+        // Subsequent 100% polls do not repeat the alert.
+        let still_100 = make_dev("hid:m1", None, DeviceCategory::Mouse, 100, "hid", 300);
+        let (_, alerts3) = agg.ingest_at(vec![still_100], &cfg, 300);
+        assert!(alerts3.is_empty());
+    }
+
+    #[test]
+    fn mock_devices_never_emit_desktop_notifications() {
+        let mut agg = DeviceAggregator::new();
+        let cfg = AppConfig::default();
+        let pen = make_dev(
+            "mock:pen",
+            Some("Surface Pen"),
+            DeviceCategory::Stylus,
+            10,
+            "mock",
+            100,
+        );
+        let (_, alerts) = agg.ingest_at(vec![pen], &cfg, 100);
+        assert!(alerts.is_empty());
     }
 }

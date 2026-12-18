@@ -4,6 +4,8 @@ pub mod hid_report_battery;
 pub mod lamzu_hid;
 pub mod logitech_hidpp;
 pub mod razer_hid;
+pub mod rongyuan_hid;
+pub mod sonix_hid;
 pub mod sony_hid;
 pub mod steelseries_hid;
 
@@ -33,11 +35,13 @@ const VENDOR_POLLERS: &[VendorPollFn] = &[
     lamzu_hid::poll_lamzu_with_status,
     razer_hid::poll_razer_with_status,
     corsair_hyperx_hid::poll_corsair_hyperx_with_status,
+    rongyuan_hid::poll_rongyuan_with_status,
+    sonix_hid::poll_sonix_with_status,
 ];
 
 /// Cross-platform universal USB/HID battery provider (Windows & Linux via `hidapi`).
 /// Scans standard HID Battery/Power descriptors as well as Logitech, Sony, SteelSeries,
-/// Compx/CX52850, LAMZU Aurora, Razer, Corsair, and HyperX wireless protocols.
+/// Compx/CX52850, LAMZU Aurora, Razer, Corsair, HyperX, Rongyuan, and SONiX wireless protocols.
 pub struct HidBatteryProvider;
 
 impl HidBatteryProvider {

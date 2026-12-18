@@ -75,6 +75,7 @@
 | **Razer HID** | Viper, DeathAdder, Basilisk, Barracuda X (2.4GHz и USB) |
 | **SteelSeries HID** | Arctis Nova 5 / 7 / Pro, Classic Arctis |
 | **LAMZU Aurora и Compx** | LAMZU Maya X / Thorn / Atlantis (8K донгл), мыши и клавиатуры Compx 2.4G (AULA F75) |
+| **Rongyuan и SONiX 2.4G** | AJAZZ (AJ159 / AJ179 / AK820 / AK980), Attack Shark, Akko, MonsGeek, Type 84 Magnetic Pro, AULA F87/F108 |
 | **Corsair, HyperX и геймпады** | Corsair Void/Bragi, HyperX Cloud Flight/II/Alpha, Xbox (XInput/GIP), DualSense / DS4 |
 
 Не нашлось устройство? Откройте **Настройки → Расширенные → Диагностика → Запросить поддержку** — отчёт скопируется в буфер и откроется готовая форма на GitHub.
