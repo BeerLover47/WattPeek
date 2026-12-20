@@ -120,13 +120,18 @@ pub fn has_90_byte_feature_report(desc: &[u8]) -> bool {
 
         match item_type {
             0 if tag == 0x0B && report_id == 0 => {
-                feature_bits_id0 += report_size * report_count;
+                feature_bits_id0 =
+                    feature_bits_id0.saturating_add(report_size.saturating_mul(report_count));
             }
             1 => match tag {
                 0x07 => report_size = val,
                 0x08 => report_id = val as u8,
                 0x09 => report_count = val,
-                0x0A => stack.push((report_size, report_count, report_id)),
+                0x0A => {
+                    if stack.len() < 32 {
+                        stack.push((report_size, report_count, report_id));
+                    }
+                }
                 0x0B => {
                     if let Some((rs, rc, rid)) = stack.pop() {
                         report_size = rs;

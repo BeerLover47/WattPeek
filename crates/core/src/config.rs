@@ -214,6 +214,10 @@ pub const HUD_MAX_HEIGHT: f32 = 960.0;
 pub const UI_SCALE_MIN: f32 = 0.85;
 pub const UI_SCALE_MAX: f32 = 1.5;
 
+const MAX_CONFIG_FILE_BYTES: u64 = 512 * 1024;
+const MAX_HIDDEN_DEVICES: usize = 256;
+const MAX_DEVICE_ID_BYTES: usize = 256;
+
 /// Clamps a HUD size to the allowed range; returns None for non-finite values.
 pub fn clamp_hud_size(size: [f32; 2]) -> Option<[f32; 2]> {
     let [w, h] = size;
@@ -291,6 +295,21 @@ impl AppConfig {
         }
         self.hud_size = self.hud_size.and_then(clamp_hud_size);
         self.ui_scale = clamp_ui_scale(self.ui_scale);
+        if self.hidden_devices.len() > MAX_HIDDEN_DEVICES
+            || self
+                .hidden_devices
+                .iter()
+                .any(|id| id.is_empty() || id.len() > MAX_DEVICE_ID_BYTES)
+        {
+            let mut kept: Vec<String> = self
+                .hidden_devices
+                .into_iter()
+                .filter(|id| !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES)
+                .collect();
+            kept.sort();
+            kept.truncate(MAX_HIDDEN_DEVICES);
+            self.hidden_devices = kept.into_iter().collect();
+        }
         self
     }
 
@@ -313,6 +332,12 @@ impl AppConfig {
     }
 
     pub fn load_or_default(path: &Path) -> Self {
+        let size_ok = std::fs::metadata(path)
+            .map(|m| m.len() <= MAX_CONFIG_FILE_BYTES)
+            .unwrap_or(false);
+        if !size_ok {
+            return Self::default();
+        }
         match std::fs::read_to_string(path) {
             Ok(raw) => serde_json::from_str::<Self>(&raw)
                 .map(Self::sanitized)
@@ -322,12 +347,55 @@ impl AppConfig {
     }
 
     pub fn save_to_file(&self, path: &Path) -> std::io::Result<()> {
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Refusing to overwrite symlinked config file",
+                ));
+            }
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let json = serde_json::to_string_pretty(self)
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-        std::fs::write(path, json)
+        let tmp_path = path.with_extension("json.tmp");
+        if let Ok(meta) = std::fs::symlink_metadata(&tmp_path) {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Refusing to write to symlinked temp config file",
+                ));
+            }
+        }
+        write_config_bytes(&tmp_path, json.as_bytes())?;
+        if std::fs::rename(&tmp_path, path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            write_config_bytes(path, json.as_bytes())?;
+        }
+        Ok(())
+    }
+}
+
+fn write_config_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(bytes)?;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
     }
 }
 
@@ -484,5 +552,22 @@ mod tests {
 
         // Malformed type falls back to full defaults rather than failing silently mid-way.
         assert!(serde_json::from_str::<AppConfig>(r#"{"hud_size":"big"}"#).is_err());
+    }
+
+    #[test]
+    fn hidden_devices_is_capped_by_sanitize() {
+        let mut cfg = AppConfig::default();
+        cfg.hidden_devices.insert(String::new());
+        cfg.hidden_devices
+            .insert("x".repeat(MAX_DEVICE_ID_BYTES + 1));
+        for i in 0..300 {
+            cfg.hidden_devices.insert(format!("dev:{i:03}"));
+        }
+        let clean = cfg.sanitized();
+        assert_eq!(clean.hidden_devices.len(), MAX_HIDDEN_DEVICES);
+        assert!(clean
+            .hidden_devices
+            .iter()
+            .all(|id| !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES));
     }
 }

@@ -19,7 +19,7 @@ WattPeek makes network requests **only** in the following cases:
    - If a newer version exists, fetches the matching section of `CHANGELOG.md` / `CHANGELOG.ru.md` from `raw.githubusercontent.com` to display what's new.
    - When you explicitly click **Install**, downloads `WattPeek.zip` from GitHub Releases.
 2. **Manual actions**:
-   - Clicking **Request device** opens `github.com/BeerLover47/WattPeek/issues/new` in your default browser and copies the local diagnostics report to your clipboard so you can review and paste it yourself.
+   - Clicking **Request device** opens a pre-filled `github.com/BeerLover47/WattPeek/issues/new` form in your default browser (with Bluetooth MAC addresses automatically redacted) and copies the full redacted report to your clipboard so you can review or edit it before submitting.
 
 ### What WattPeek does NOT do
 - No analytics, usage tracking, ads, or background crash uploads.
@@ -44,7 +44,7 @@ WattPeek обращается к сети **только** в двух случ�
    - Если вышла новая версия, загружает блок изменений из `CHANGELOG.ru.md` / `CHANGELOG.md` на `raw.githubusercontent.com`.
    - По нажатию **«Установить»** скачивает `WattPeek.zip` с GitHub Releases.
 2. **Действия по вашему клику**:
-   - Кнопка **«Запросить поддержку»** копирует отчёт диагностики в буфер обмена и открывает форму создания Issue на GitHub в вашем браузере — вы сами видите текст перед отправкой.
+   - Кнопка **«Запросить поддержку»** открывает в браузере предзаполненную форму создания Issue на GitHub (Bluetooth MAC-адреса при этом автоматически скрываются) и копирует полный отчёт в буфер обмена — вы сами проверяете и редактируете текст перед отправкой.
 
 ### Чего WattPeek НЕ делает
 - Никакой аналитики, трекинга, рекламы и скрытой отправки крэш-логов.

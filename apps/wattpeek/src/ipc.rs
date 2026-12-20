@@ -72,11 +72,76 @@ pub enum ServerMsg {
     EnterMiniMode,
 }
 
+#[cfg(unix)]
+fn unix_uid_suffix() -> String {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("Uid:") {
+                if let Some(uid) = rest.split_whitespace().next() {
+                    if !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()) {
+                        return uid.to_string();
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(user) = std::env::var("USER") {
+        let clean: String = user
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .take(32)
+            .collect();
+        if !clean.is_empty() {
+            return clean;
+        }
+    }
+    format!("pid-{}", std::process::id())
+}
+
+/// Returns WattPeek's per-user data directory (`%AppData%\wattpeek` or `~/.config/wattpeek`),
+/// falling back to a UID-scoped temp directory on Unix instead of a shared `/tmp/wattpeek`.
+pub fn app_data_dir() -> PathBuf {
+    if let Some(cfg) = dirs::config_dir() {
+        return cfg.join("wattpeek");
+    }
+    #[cfg(unix)]
+    {
+        std::env::temp_dir().join(format!("wattpeek-{}", unix_uid_suffix()))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir().join("wattpeek")
+    }
+}
+
+/// Creates a per-user directory if missing, refusing symlinks and setting `0700` on Unix.
+pub fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Refusing to use symlinked data directory",
+            ));
+        }
+    }
+    std::fs::create_dir_all(dir)?;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Invalid data directory",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
 pub fn daemon_port_file() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("wattpeek")
-        .join("daemon.port")
+    app_data_dir().join("daemon.port")
 }
 
 /// Generates a 128-bit cryptographically random hex token using the OS CSPRNG.
@@ -154,12 +219,20 @@ fn fallback_entropy(buf: &mut [u8]) {
     }
 }
 
-pub fn write_daemon_endpoint(port: u16, token: &str) -> std::io::Result<()> {
-    let path = daemon_port_file();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+fn refuse_symlink(path: &std::path::Path) -> std::io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Refusing to write to symlinked file",
+            ));
+        }
     }
-    let payload = format!("{port}:{token}");
+    Ok(())
+}
+
+fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    refuse_symlink(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -168,13 +241,29 @@ pub fn write_daemon_endpoint(port: u16, token: &str) -> std::io::Result<()> {
             .write(true)
             .truncate(true)
             .mode(0o600)
-            .open(&path)?;
-        f.write_all(payload.as_bytes())?;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            .open(path)?;
+        f.write_all(bytes)?;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(&path, payload)?;
+        std::fs::write(path, bytes)?;
+    }
+    Ok(())
+}
+
+pub fn write_daemon_endpoint(port: u16, token: &str) -> std::io::Result<()> {
+    let path = daemon_port_file();
+    if let Some(parent) = path.parent() {
+        ensure_private_dir(parent)?;
+    }
+    refuse_symlink(&path)?;
+    let payload = format!("{port}:{token}");
+    let tmp_path = path.with_extension("port.tmp");
+    write_private_file(&tmp_path, payload.as_bytes())?;
+    if std::fs::rename(&tmp_path, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+        write_private_file(&path, payload.as_bytes())?;
     }
     Ok(())
 }

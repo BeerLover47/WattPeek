@@ -1,5 +1,24 @@
 //! Cross-platform login autostart management (Linux XDG autostart + Windows HKCU Run).
 
+/// Escapes an executable path for use inside double quotes in a Desktop Entry `Exec=` value
+/// per the XDG Desktop Entry Specification (strips CR/LF/NUL, escapes `\`, `"`, `` ` ``, `$`, doubles `%`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn escape_xdg_exec_arg(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\0' | '\r' | '\n' => {}
+            '\\' | '"' | '`' | '$' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '%' => out.push_str("%%"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(target_os = "linux")]
 mod platform {
     use std::path::PathBuf;
@@ -73,7 +92,7 @@ mod platform {
 
         let exe = std::env::current_exe()
             .map_err(|e| format!("Не удалось определить путь к приложению: {e}"))?;
-        let exe_str = exe.to_string_lossy().replace('"', "\\\"");
+        let exe_str = super::escape_xdg_exec_arg(&exe.to_string_lossy());
         let desktop = format!(
             "[Desktop Entry]\nType=Application\nName=WattPeek\nComment=Мониторинг заряда беспроводных устройств\nExec=\"{exe_str}\" --tray\n{icon_line}Terminal=false\nStartupNotify=false\nX-GNOME-Autostart-enabled=true\nCategories=Utility;\n"
         );
@@ -191,3 +210,20 @@ mod platform {
 }
 
 pub use platform::{is_enabled, set_enabled};
+
+#[cfg(test)]
+mod tests {
+    use super::escape_xdg_exec_arg;
+
+    #[test]
+    fn escape_xdg_exec_arg_escapes_spec_metachars_and_strips_newlines() {
+        assert_eq!(
+            escape_xdg_exec_arg("/usr/bin/wattpeek"),
+            "/usr/bin/wattpeek"
+        );
+        assert_eq!(
+            escape_xdg_exec_arg("/opt/a\"b\\c$HOME`id`%u\nExec=evil\r\0"),
+            "/opt/a\\\"b\\\\c\\$HOME\\`id\\`%%uExec=evil"
+        );
+    }
+}

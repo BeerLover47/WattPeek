@@ -11,6 +11,7 @@ mod taskbar_widget;
 mod tray;
 mod ui;
 mod updater;
+mod url_open;
 
 use backend::DaemonBackend;
 use eframe::egui;
@@ -23,16 +24,24 @@ pub(crate) const MINI_MIN_WIDTH: f32 = 72.0;
 pub(crate) const MINI_MAX_WIDTH: f32 = 520.0;
 
 fn log_file_path() -> std::path::PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("wattpeek")
-        .join("wattpeek.log")
+    ipc::app_data_dir().join("wattpeek.log")
+}
+
+fn is_symlink_path(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 fn append_panic_line(msg: &str) {
     let path = log_file_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        if ipc::ensure_private_dir(parent).is_err() {
+            return;
+        }
+    }
+    if is_symlink_path(&path) {
+        return;
     }
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -46,23 +55,28 @@ fn append_panic_line(msg: &str) {
 
 fn init_logging(is_hud: bool) {
     let path = log_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let dir_ok = path
+        .parent()
+        .map(|p| ipc::ensure_private_dir(p).is_ok())
+        .unwrap_or(true);
 
-    let truncate = !is_hud
-        && std::fs::metadata(&path)
-            .map(|m| m.len() > 512 * 1024)
-            .unwrap_or(false);
-    if truncate {
-        let _ = std::fs::write(&path, b"");
-    }
+    let file = if dir_ok && !is_symlink_path(&path) {
+        let truncate = !is_hud
+            && std::fs::metadata(&path)
+                .map(|m| m.len() > 512 * 1024)
+                .unwrap_or(false);
+        if truncate {
+            let _ = std::fs::write(&path, b"");
+        }
 
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .ok();
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok()
+    } else {
+        None
+    };
 
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

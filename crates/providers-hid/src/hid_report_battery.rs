@@ -15,6 +15,11 @@ const USAGE_BATTERY_REMAINING_CAP: u16 = 0x0068;
 const HID_MAIN_TAG_INPUT: u8 = 0x08;
 const HID_MAIN_TAG_FEATURE: u8 = 0x0B;
 
+const MAX_STACK_DEPTH: usize = 32;
+const MAX_REPORT_COUNT: usize = 1024;
+const MAX_REPORT_SIZE_BITS: usize = 256;
+const MAX_REPORT_BITS: usize = 65_536;
+
 /// Location of a battery percentage or charging bit inside a HID report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HidBatteryField {
@@ -122,7 +127,17 @@ fn find_battery_layout(desc: &[u8], target_tag: u8) -> Option<HidBatteryLayout> 
                 let is_const = (flags & 0x01) != 0;
 
                 if tag == target_tag {
+                    if global.report_size > MAX_REPORT_SIZE_BITS
+                        || global.report_count > MAX_REPORT_COUNT
+                    {
+                        return None;
+                    }
+                    let total_bits = global.report_size.checked_mul(global.report_count)?;
                     let offset = offsets.entry(global.report_id).or_insert(0);
+                    let next_offset = offset.checked_add(total_bits)?;
+                    if next_offset > MAX_REPORT_BITS {
+                        return None;
+                    }
                     if !is_const && global.report_size > 0 && global.report_count > 0 {
                         let expanded_usages: Vec<(u16, u16)> =
                             if let (Some(u_min), Some(u_max)) = (usage_min, usage_max) {
@@ -135,7 +150,8 @@ fn find_battery_layout(desc: &[u8], target_tag: u8) -> Option<HidBatteryLayout> 
                             };
 
                         for idx in 0..global.report_count {
-                            let bit_off = *offset + idx * global.report_size;
+                            let bit_off =
+                                offset.checked_add(idx.checked_mul(global.report_size)?)?;
                             let usage = expanded_usages
                                 .get(idx)
                                 .copied()
@@ -157,7 +173,7 @@ fn find_battery_layout(desc: &[u8], target_tag: u8) -> Option<HidBatteryLayout> 
                             }
                         }
                     }
-                    *offset += global.report_size * global.report_count;
+                    *offset = next_offset;
                 }
 
                 local_usages.clear();
@@ -172,7 +188,12 @@ fn find_battery_layout(desc: &[u8], target_tag: u8) -> Option<HidBatteryLayout> 
                 0x07 => global.report_size = read_unsigned(payload) as usize,
                 0x08 => global.report_id = read_unsigned(payload) as u8,
                 0x09 => global.report_count = read_unsigned(payload) as usize,
-                0x0A => stack.push(global.clone()),
+                0x0A => {
+                    if stack.len() >= MAX_STACK_DEPTH {
+                        return None;
+                    }
+                    stack.push(global.clone());
+                }
                 0x0B => {
                     if let Some(prev) = stack.pop() {
                         global = prev;
@@ -220,7 +241,8 @@ pub fn extract_bits(payload: &[u8], bit_offset: usize, bit_size: usize) -> Optio
     if bit_size == 0 || bit_size > 32 {
         return None;
     }
-    let needed_bytes = (bit_offset + bit_size).div_ceil(8);
+    let total_bits = bit_offset.checked_add(bit_size)?;
+    let needed_bytes = total_bits.div_ceil(8);
     if payload.len() < needed_bytes {
         return None;
     }
@@ -474,5 +496,19 @@ mod tests {
             extract_battery_from_payload(payload, &layout),
             Some((77, ChargingState::Discharging))
         );
+    }
+
+    #[test]
+    fn rejects_malicious_huge_report_count_and_bit_offset_overflow() {
+        // Report Size (8), Report Count (0xFFFFFFFF), Feature (Data)
+        let malicious_desc: &[u8] = &[
+            0x05, 0x85, // Usage Page (Battery System)
+            0x09, 0x66, // Usage (RelativeStateOfCharge)
+            0x75, 0x08, // Report Size (8)
+            0x97, 0xFF, 0xFF, 0xFF, 0xFF, // Report Count (4294967295)
+            0xB1, 0x02, // Feature (Data, Var, Abs)
+        ];
+        assert!(find_battery_feature_layout(malicious_desc).is_none());
+        assert_eq!(extract_bits(&[0xFF], usize::MAX - 2, 8), None);
     }
 }
