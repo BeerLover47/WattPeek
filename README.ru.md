@@ -40,7 +40,7 @@
 
 <br /><br />
 
-<p><strong>Компактный игровой оверлей (пропускает клики, Windows)</strong></p>
+<p><strong>Компактный игровой оверлей (Windows)</strong></p>
 <img src="docs/preview-overlay.png" width="460" alt="Игровой оверлей WattPeek" />
 
 <br /><br />
