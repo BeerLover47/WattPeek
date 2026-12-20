@@ -193,6 +193,7 @@ impl WattPeekApp {
         self.last_applied_preset = None;
         self.show_settings = false;
         self.show_close_modal = false;
+        self.rename_modal = None;
         ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
         ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
         ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::new(
@@ -318,7 +319,7 @@ impl WattPeekApp {
         let lang = cfg.language;
         let visible: Vec<&DeviceBattery> = devices
             .iter()
-            .filter(|d| !d.hidden && !d.sleeping)
+            .filter(|d| !d.hidden && !d.sleeping && !cfg.hidden_in_widgets.contains(&d.id))
             .collect();
         let shown = visible.len().min(6);
         let extra = visible.len().saturating_sub(6);

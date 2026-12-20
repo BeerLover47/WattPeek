@@ -53,7 +53,7 @@ pub enum ClientMsg {
     Subscribe,
     ShowHud,
     ToggleHud,
-    UpdateConfig(AppConfig),
+    UpdateConfig(Box<AppConfig>),
     SetAutostart(bool),
     RefreshNow,
     CheckUpdatesNow,
@@ -503,7 +503,7 @@ impl HudClient {
             guard.config = cfg.clone();
         }
         self.request_repaint();
-        self.send(ClientMsg::UpdateConfig(cfg));
+        self.send(ClientMsg::UpdateConfig(Box::new(cfg)));
     }
 
     pub fn send(&self, msg: ClientMsg) {

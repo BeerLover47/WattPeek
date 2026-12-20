@@ -15,6 +15,16 @@ pub enum DeviceCategory {
 }
 
 impl DeviceCategory {
+    pub const ALL: [DeviceCategory; 7] = [
+        DeviceCategory::Mouse,
+        DeviceCategory::Keyboard,
+        DeviceCategory::Headphones,
+        DeviceCategory::Earbuds,
+        DeviceCategory::Gamepad,
+        DeviceCategory::Stylus,
+        DeviceCategory::Other,
+    ];
+
     /// Human-readable category label in the requested UI language.
     pub fn label(self, lang: UiLanguage) -> &'static str {
         match lang {

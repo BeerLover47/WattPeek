@@ -92,6 +92,34 @@ pub fn analyze_discharge(history: &[(u64, u8)], current_percent: Option<u8>) -> 
     }
 }
 
+fn apply_user_overrides(dev: &mut DeviceBattery, config: &AppConfig) {
+    if let Some(&cat) = config.device_categories.get(&dev.id) {
+        dev.category = cat;
+    }
+
+    let alias = config
+        .device_aliases
+        .get(&dev.id)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    dev.name = if let Some(alias) = alias {
+        alias.to_string()
+    } else if config.show_device_names {
+        dev.raw_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| dev.category.label(config.language))
+            .to_string()
+    } else {
+        dev.category.label(config.language).to_string()
+    };
+
+    dev.hidden = config.hidden_devices.contains(&dev.id);
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 struct AlertState {
     low_sent: bool,
@@ -270,18 +298,8 @@ impl DeviceAggregator {
             {
                 dev.category = DeviceCategory::Earbuds;
             }
-            dev.name = if config.show_device_names {
-                dev.raw_name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| dev.category.label(config.language))
-                    .to_string()
-            } else {
-                dev.category.label(config.language).to_string()
-            };
-
-            dev.hidden = config.hidden_devices.contains(&dev.id);
+            let auto_category = dev.category;
+            apply_user_overrides(dev, config);
 
             active_ids.insert(dev.id.clone());
             active_dedup_keys.insert(Self::dedup_key(dev));
@@ -294,7 +312,9 @@ impl DeviceAggregator {
                     dev.estimated_hours_left = self.estimate_hours_left(&dev.id, pct, dev.charging);
                 }
                 if !dev.id.starts_with("mock:") {
-                    self.last_seen.insert(dev.id.clone(), dev.clone());
+                    let mut cached = dev.clone();
+                    cached.category = auto_category;
+                    self.last_seen.insert(dev.id.clone(), cached);
                 }
                 if let Some(event) = self.evaluate_alert(dev, pct, config) {
                     notifications.push(event);
@@ -316,18 +336,7 @@ impl DeviceAggregator {
                 sleeping_dev.sleeping = true;
                 sleeping_dev.charging = ChargingState::Unknown;
                 sleeping_dev.estimated_hours_left = None;
-                sleeping_dev.name = if config.show_device_names {
-                    sleeping_dev
-                        .raw_name
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| sleeping_dev.category.label(config.language))
-                        .to_string()
-                } else {
-                    sleeping_dev.category.label(config.language).to_string()
-                };
-                sleeping_dev.hidden = config.hidden_devices.contains(&sleeping_dev.id);
+                apply_user_overrides(&mut sleeping_dev, config);
                 devices.push(sleeping_dev);
             }
         }
@@ -1152,5 +1161,144 @@ mod tests {
         );
         let (_, alerts) = agg.ingest_at(vec![pen], &cfg, 100);
         assert!(alerts.is_empty());
+    }
+
+    #[test]
+    fn custom_alias_overrides_category_label_and_raw_name() {
+        let mut agg = DeviceAggregator::new();
+        let mut cfg = AppConfig {
+            show_device_names: false,
+            ..Default::default()
+        };
+        cfg.device_aliases
+            .insert("hid:m1".into(), "  Work Mouse  ".into());
+
+        let (devs1, _) = agg.ingest_at(
+            vec![make_dev(
+                "hid:m1",
+                Some("Logitech MX Master 3S"),
+                DeviceCategory::Mouse,
+                75,
+                "hid",
+                100,
+            )],
+            &cfg,
+            100,
+        );
+        assert_eq!(devs1[0].name, "Work Mouse");
+
+        cfg.show_device_names = true;
+        let (devs2, _) = agg.ingest_at(
+            vec![make_dev(
+                "hid:m1",
+                Some("Logitech MX Master 3S"),
+                DeviceCategory::Mouse,
+                75,
+                "hid",
+                200,
+            )],
+            &cfg,
+            200,
+        );
+        assert_eq!(devs2[0].name, "Work Mouse");
+
+        // Whitespace-only alias falls back to raw_name when show_device_names = true.
+        cfg.device_aliases.insert("hid:m1".into(), "   ".into());
+        let (devs3, _) = agg.ingest_at(
+            vec![make_dev(
+                "hid:m1",
+                Some("Logitech MX Master 3S"),
+                DeviceCategory::Mouse,
+                75,
+                "hid",
+                300,
+            )],
+            &cfg,
+            300,
+        );
+        assert_eq!(devs3[0].name, "Logitech MX Master 3S");
+    }
+
+    #[test]
+    fn category_override_changes_category_label_and_beats_auto_earbuds_promotion() {
+        let mut agg = DeviceAggregator::new();
+        let mut cfg = AppConfig::default();
+        cfg.device_categories
+            .insert("hid:d1".into(), DeviceCategory::Gamepad);
+        cfg.device_categories
+            .insert("bz:1".into(), DeviceCategory::Headphones);
+
+        let d1 = make_dev(
+            "hid:d1",
+            Some("Generic HID"),
+            DeviceCategory::Other,
+            60,
+            "hid",
+            100,
+        );
+        let mut bz = make_dev(
+            "bz:1",
+            Some("AirPods Pro"),
+            DeviceCategory::Headphones,
+            80,
+            "bluez",
+            100,
+        );
+        bz.sub_batteries.push(SubBattery {
+            label: "L".into(),
+            percent: 80,
+            charging: ChargingState::Discharging,
+        });
+
+        let (devs, _) = agg.ingest_at(vec![d1, bz], &cfg, 100);
+        let dev_d1 = devs.iter().find(|d| d.id == "hid:d1").unwrap();
+        assert_eq!(dev_d1.category, DeviceCategory::Gamepad);
+        assert_eq!(dev_d1.name, "Gamepad");
+
+        let dev_bz = devs.iter().find(|d| d.id == "bz:1").unwrap();
+        assert_eq!(dev_bz.category, DeviceCategory::Headphones);
+    }
+
+    #[test]
+    fn overrides_apply_and_reset_on_sleeping_devices() {
+        let mut agg = DeviceAggregator::new();
+        let mut cfg = AppConfig {
+            show_sleeping: true,
+            ..Default::default()
+        };
+        cfg.device_categories
+            .insert("hid:m1".into(), DeviceCategory::Stylus);
+
+        let mouse = make_dev(
+            "hid:m1",
+            Some("Mouse A"),
+            DeviceCategory::Mouse,
+            65,
+            "hid",
+            1_000,
+        );
+        let (devs1, _) = agg.ingest_at(vec![mouse], &cfg, 1_000);
+        assert_eq!(devs1[0].category, DeviceCategory::Stylus);
+        assert_eq!(devs1[0].name, "Stylus");
+
+        // Device goes to sleep; user adds alias and changes category override while sleeping.
+        cfg.device_aliases
+            .insert("hid:m1".into(), "Desk Pointer".into());
+        cfg.device_categories
+            .insert("hid:m1".into(), DeviceCategory::Keyboard);
+        let (devs2, _) = agg.ingest_at(vec![], &cfg, 1_300);
+        assert_eq!(devs2.len(), 1);
+        assert!(devs2[0].sleeping);
+        assert_eq!(devs2[0].category, DeviceCategory::Keyboard);
+        assert_eq!(devs2[0].name, "Desk Pointer");
+
+        // User removes both overrides while still sleeping -> restores auto-inferred Mouse category & label.
+        cfg.device_aliases.clear();
+        cfg.device_categories.clear();
+        let (devs3, _) = agg.ingest_at(vec![], &cfg, 1_400);
+        assert_eq!(devs3.len(), 1);
+        assert!(devs3[0].sleeping);
+        assert_eq!(devs3[0].category, DeviceCategory::Mouse);
+        assert_eq!(devs3[0].name, "Mouse");
     }
 }

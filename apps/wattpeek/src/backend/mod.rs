@@ -216,7 +216,10 @@ impl DaemonBackend {
                     || g.critical_threshold != clean.critical_threshold
                     || g.notifications_enabled != clean.notifications_enabled
                     || g.notify_full_charge != clean.notify_full_charge
-                    || g.hidden_devices != clean.hidden_devices;
+                    || g.hidden_devices != clean.hidden_devices
+                    || g.device_aliases != clean.device_aliases
+                    || g.device_categories != clean.device_categories
+                    || g.hidden_in_widgets != clean.hidden_in_widgets;
                 (
                     demo,
                     g.hotkey != clean.hotkey || g.hotkey_enabled != clean.hotkey_enabled,

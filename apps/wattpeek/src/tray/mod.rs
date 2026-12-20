@@ -160,7 +160,10 @@ pub fn spawn_tray(_backend: std::sync::Arc<crate::backend::DaemonBackend>) {}
 
 #[cfg(test)]
 mod tests {
-    use super::icons::{render_app_logo_low_rgba, render_app_logo_rgba, render_symbolic_rgba};
+    use super::icons::{
+        render_app_logo_charging_rgba, render_app_logo_low_rgba, render_app_logo_rgba,
+        render_symbolic_rgba,
+    };
     use super::*;
     use battmon_core::ConnectionKind;
 
@@ -222,6 +225,77 @@ mod tests {
         assert!(
             red_pixels > 50,
             "expected red alert emblem pixels in low-battery Raiju logo, got {red_pixels}"
+        );
+    }
+
+    #[test]
+    fn renders_charging_logo_rgba_with_green_emblem() {
+        let (charging_rgba, w, h) = render_app_logo_charging_rgba();
+        assert_eq!((w, h), (64, 64));
+        assert_eq!(charging_rgba.len(), (w * h * 4) as usize);
+
+        let (low_rgba, lw, lh) = render_app_logo_low_rgba();
+        assert_eq!((lw, lh), (w, h));
+        assert_ne!(charging_rgba, low_rgba);
+
+        let green_pixels = charging_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| {
+                px[3] > 100 && px[1] > px[0].saturating_add(80) && px[1] > px[2].saturating_add(60)
+            })
+            .count();
+        assert!(
+            green_pixels > 50,
+            "expected vivid green emblem pixels in charging Raiju logo, got {green_pixels}"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resolves_tray_logo_state_with_low_over_charging_priority() {
+        use super::windows::{resolve_tray_logo_state, TrayLogoState};
+
+        let healthy = sample_dev("mouse", 75);
+        assert_eq!(
+            resolve_tray_logo_state(std::slice::from_ref(&healthy), 20),
+            TrayLogoState::Normal
+        );
+
+        let mut charging = sample_dev("headset", 55);
+        charging.charging = ChargingState::Charging;
+        assert_eq!(
+            resolve_tray_logo_state(&[healthy.clone(), charging.clone()], 20),
+            TrayLogoState::Charging
+        );
+
+        let low = sample_dev("kb", 15);
+        assert_eq!(
+            resolve_tray_logo_state(&[charging.clone(), low.clone()], 20),
+            TrayLogoState::LowBattery
+        );
+
+        let mut hidden_charging = charging.clone();
+        hidden_charging.hidden = true;
+        let mut sleeping_charging = charging;
+        sleeping_charging.sleeping = true;
+        let mut hidden_low = low.clone();
+        hidden_low.hidden = true;
+        let mut sleeping_low = low;
+        sleeping_low.sleeping = true;
+        assert_eq!(
+            resolve_tray_logo_state(
+                &[
+                    healthy,
+                    hidden_charging,
+                    sleeping_charging,
+                    hidden_low,
+                    sleeping_low,
+                ],
+                20
+            ),
+            TrayLogoState::Normal
         );
     }
 

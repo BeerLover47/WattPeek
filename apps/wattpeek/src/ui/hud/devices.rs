@@ -3,8 +3,8 @@ use crate::ipc::ClientMsg;
 use crate::ui::icons::draw_category_icon_scaled;
 use crate::ui::theme::{level_color, LayoutStyle, ThemePalette};
 use crate::ui::widgets::{action_pill_button, draw_sparkline_interactive, ButtonColors};
-use crate::ui::WattPeekApp;
-use battmon_core::{AppConfig, ChargingState, DeviceBattery};
+use crate::ui::{RenameModalState, WattPeekApp};
+use battmon_core::{AppConfig, ChargingState, DeviceBattery, DeviceCategory};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Pos2, Rect, RichText,
     Sense, Stroke, Vec2,
@@ -460,25 +460,246 @@ impl WattPeekApp {
             }
         }
 
-        self.attach_device_context_menu(&resp, cfg, dev);
+        self.attach_device_context_menu(&resp, pal, cfg, dev);
     }
 
     fn attach_device_context_menu(
-        &self,
+        &mut self,
         resp: &egui::Response,
+        pal: &ThemePalette,
         cfg: &AppConfig,
         dev: &DeviceBattery,
     ) {
         let lang = cfg.language;
+        let type_open_id = egui::Id::new(("ctx_device_type_open", &dev.id));
+        if resp.secondary_clicked() {
+            resp.ctx.data_mut(|d| d.insert_temp(type_open_id, false));
+        }
+
         resp.context_menu(|ui| {
-            if ui.button(i18n::ctx_hide_device(lang)).clicked() {
+            ui.set_min_width(236.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+
+            let shown_in_widgets = !cfg.hidden_in_widgets.contains(&dev.id);
+            if menu_toggle_row(ui, pal, i18n::ctx_show_in_widgets(lang), shown_in_widgets).clicked()
+            {
+                let id = dev.id.clone();
+                self.client.update_config(|c| {
+                    if !c.hidden_in_widgets.remove(&id) {
+                        c.hidden_in_widgets.insert(id);
+                    }
+                });
+            }
+
+            if menu_action_row(ui, pal, i18n::ctx_rename_device(lang)).clicked() {
+                let draft = cfg
+                    .device_aliases
+                    .get(&dev.id)
+                    .cloned()
+                    .unwrap_or_else(|| dev.display_name().to_string());
+                self.rename_modal = Some(RenameModalState {
+                    device_id: dev.id.clone(),
+                    draft,
+                    focus_requested: true,
+                });
+                ui.close_menu();
+            }
+
+            if menu_action_row(ui, pal, i18n::ctx_hide_device(lang)).clicked() {
                 let id = dev.id.clone();
                 self.client.update_config(|c| {
                     c.hidden_devices.insert(id);
                 });
                 ui.close_menu();
             }
+
+            ui.separator();
+
+            let type_open = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(type_open_id))
+                .unwrap_or(false);
+            if menu_disclosure_row(ui, pal, i18n::ctx_device_type(lang), type_open).clicked() {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(type_open_id, !type_open));
+            }
+
+            if type_open {
+                ui.add_space(2.0);
+                let is_auto = !cfg.device_categories.contains_key(&dev.id);
+                if menu_radio_row(ui, pal, i18n::ctx_type_auto(lang), is_auto, 8.0).clicked() {
+                    let id = dev.id.clone();
+                    self.client.update_config(|c| {
+                        c.device_categories.remove(&id);
+                    });
+                    ui.ctx().data_mut(|d| d.insert_temp(type_open_id, false));
+                    ui.close_menu();
+                }
+                for cat in DeviceCategory::ALL {
+                    let selected = cfg.device_categories.get(&dev.id) == Some(&cat);
+                    if menu_radio_row(
+                        ui,
+                        pal,
+                        i18n::category_picker_label(cat, lang),
+                        selected,
+                        8.0,
+                    )
+                    .clicked()
+                    {
+                        let id = dev.id.clone();
+                        self.client.update_config(|c| {
+                            c.device_categories.insert(id, cat);
+                        });
+                        ui.ctx().data_mut(|d| d.insert_temp(type_open_id, false));
+                        ui.close_menu();
+                    }
+                }
+            }
         });
+    }
+
+    pub(in crate::ui) fn render_rename_modal(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+        style: LayoutStyle,
+        cfg: &AppConfig,
+    ) {
+        let Some(mut state) = self.rename_modal.take() else {
+            return;
+        };
+        let lang = cfg.language;
+        let screen = ctx.screen_rect();
+        let mut close = false;
+        let mut save = false;
+        let mut reset = false;
+
+        egui::Area::new(egui::Id::new("rename_device_modal"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (full_rect, backdrop_resp) =
+                    ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(
+                    full_rect,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(8, 10, 14, 195),
+                );
+
+                let modal_w = (screen.width() - 32.0).clamp(240.0, 300.0);
+                let modal_rect =
+                    Rect::from_center_size(full_rect.center(), Vec2::new(modal_w, 148.0));
+
+                if backdrop_resp.clicked() {
+                    if let Some(pos) = backdrop_resp.interact_pointer_pos() {
+                        if !modal_rect.contains(pos) {
+                            close = true;
+                            return;
+                        }
+                    }
+                }
+
+                ui.scope_builder(egui::UiBuilder::new().max_rect(modal_rect), |ui| {
+                    Frame::NONE
+                        .fill(pal.card_hover)
+                        .stroke(Stroke::new(1.0_f32, pal.border))
+                        .corner_radius(CornerRadius::same(style.panel_radius.max(4)))
+                        .inner_margin(Margin::symmetric(16, 14))
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(i18n::rename_modal_title(lang))
+                                        .size(14.5)
+                                        .strong()
+                                        .color(pal.text),
+                                );
+                            });
+                            ui.add_space(10.0);
+
+                            let edit_resp = ui.add(
+                                egui::TextEdit::singleline(&mut state.draft)
+                                    .char_limit(64)
+                                    .hint_text(i18n::rename_modal_placeholder(lang))
+                                    .desired_width(f32::INFINITY),
+                            );
+                            if state.focus_requested {
+                                edit_resp.request_focus();
+                                state.focus_requested = false;
+                            }
+                            if (edit_resp.has_focus() || edit_resp.lost_focus())
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                save = true;
+                                close = true;
+                            }
+
+                            ui.add_space(12.0);
+                            ui.columns(3, |cols| {
+                                let w0 = cols[0].available_width();
+                                if action_pill_button(
+                                    &mut cols[0],
+                                    style,
+                                    i18n::rename_save(lang),
+                                    ButtonColors::primary(pal),
+                                    Some(w0),
+                                )
+                                .clicked()
+                                {
+                                    save = true;
+                                    close = true;
+                                }
+
+                                let w1 = cols[1].available_width();
+                                if action_pill_button(
+                                    &mut cols[1],
+                                    style,
+                                    i18n::rename_reset(lang),
+                                    ButtonColors::neutral(pal),
+                                    Some(w1),
+                                )
+                                .clicked()
+                                {
+                                    reset = true;
+                                    close = true;
+                                }
+
+                                let w2 = cols[2].available_width();
+                                if action_pill_button(
+                                    &mut cols[2],
+                                    style,
+                                    i18n::rename_cancel(lang),
+                                    ButtonColors::neutral(pal),
+                                    Some(w2),
+                                )
+                                .clicked()
+                                {
+                                    close = true;
+                                }
+                            });
+                        });
+                });
+            });
+
+        if save {
+            let id = state.device_id.clone();
+            let trimmed = state.draft.trim().to_string();
+            self.client.update_config(|c| {
+                if trimmed.is_empty() {
+                    c.device_aliases.remove(&id);
+                } else {
+                    c.device_aliases.insert(id, trimmed);
+                }
+            });
+        } else if reset {
+            let id = state.device_id.clone();
+            self.client.update_config(|c| {
+                c.device_aliases.remove(&id);
+            });
+        }
+
+        if !close {
+            self.rename_modal = Some(state);
+        }
     }
 }
 
@@ -528,5 +749,197 @@ fn render_window_pill(
         galley,
         text_color,
     );
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn menu_action_row(ui: &mut egui::Ui, pal: &ThemePalette, label: &str) -> egui::Response {
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
+    let min_w = galley.size().x + 16.0;
+    let w = ui.available_width().max(min_w);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+    let p = ui.painter_at(rect);
+
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(4), pal.btn_hover);
+    }
+
+    p.galley(
+        Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        pal.text,
+    );
+
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn menu_toggle_row(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    label: &str,
+    checked: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
+    let toggle_w = 26.0_f32;
+    let toggle_h = 14.0_f32;
+    let min_w = galley.size().x + toggle_w + 28.0;
+    let w = ui.available_width().max(min_w);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+    let p = ui.painter_at(rect);
+
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(4), pal.btn_hover);
+    }
+
+    let text_color = if checked || resp.hovered() {
+        pal.text
+    } else {
+        pal.muted
+    };
+    p.galley(
+        Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        text_color,
+    );
+
+    let track = Rect::from_min_size(
+        Pos2::new(
+            rect.right() - 8.0 - toggle_w,
+            rect.center().y - toggle_h * 0.5,
+        ),
+        Vec2::new(toggle_w, toggle_h),
+    );
+    let track_rad = CornerRadius::same((toggle_h * 0.5) as u8);
+    if checked {
+        p.rect_filled(track, track_rad, pal.primary);
+    } else {
+        p.rect_filled(track, track_rad, pal.bar_track);
+        p.rect_stroke(
+            track,
+            track_rad,
+            Stroke::new(1.0_f32, pal.border),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    let knob_x = if checked {
+        track.right() - toggle_h * 0.5
+    } else {
+        track.left() + toggle_h * 0.5
+    };
+    let knob_color = if checked {
+        Color32::WHITE
+    } else if pal.is_light {
+        Color32::from_rgb(100, 116, 139)
+    } else {
+        Color32::from_rgb(203, 213, 225)
+    };
+    p.circle_filled(Pos2::new(knob_x, track.center().y), 4.6_f32, knob_color);
+
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn menu_disclosure_row(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    label: &str,
+    open: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
+    let min_w = galley.size().x + 32.0;
+    let w = ui.available_width().max(min_w);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+    let p = ui.painter_at(rect);
+
+    if resp.hovered() || open {
+        p.rect_filled(rect, CornerRadius::same(4), pal.btn_hover);
+    }
+
+    p.galley(
+        Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        pal.text,
+    );
+
+    let cx = rect.right() - 12.0;
+    let cy = rect.center().y;
+    let chev_col = if open || resp.hovered() {
+        pal.text
+    } else {
+        pal.muted
+    };
+    let stroke = Stroke::new(1.5_f32, chev_col);
+    if open {
+        p.line_segment(
+            [Pos2::new(cx - 3.5, cy - 1.5), Pos2::new(cx, cy + 2.0)],
+            stroke,
+        );
+        p.line_segment(
+            [Pos2::new(cx, cy + 2.0), Pos2::new(cx + 3.5, cy - 1.5)],
+            stroke,
+        );
+    } else {
+        p.line_segment(
+            [Pos2::new(cx - 1.5, cy - 3.5), Pos2::new(cx + 2.0, cy)],
+            stroke,
+        );
+        p.line_segment(
+            [Pos2::new(cx + 2.0, cy), Pos2::new(cx - 1.5, cy + 3.5)],
+            stroke,
+        );
+    }
+
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn menu_radio_row(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    label: &str,
+    selected: bool,
+    indent: f32,
+) -> egui::Response {
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
+    let min_w = galley.size().x + 32.0 + indent;
+    let w = ui.available_width().max(min_w);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
+    let p = ui.painter_at(rect);
+
+    if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(4), pal.btn_hover);
+    }
+
+    let dot_center = Pos2::new(rect.left() + 12.0 + indent, rect.center().y);
+    let ring_col = if selected { pal.primary } else { pal.muted };
+    p.circle_stroke(dot_center, 4.8_f32, Stroke::new(1.2_f32, ring_col));
+    if selected {
+        p.circle_filled(dot_center, 2.5_f32, pal.primary);
+    }
+
+    let text_color = if selected || resp.hovered() {
+        pal.text
+    } else {
+        pal.muted
+    };
+    p.galley(
+        Pos2::new(
+            rect.left() + 24.0 + indent,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        text_color,
+    );
+
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }

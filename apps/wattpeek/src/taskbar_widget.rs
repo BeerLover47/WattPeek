@@ -50,10 +50,13 @@ mod platform {
         pub charging: ChargingState,
     }
 
-    pub(super) fn collect_widget_items(devices: &[DeviceBattery]) -> Vec<WidgetItem> {
+    pub(super) fn collect_widget_items(
+        devices: &[DeviceBattery],
+        hidden_in_widgets: &std::collections::HashSet<String>,
+    ) -> Vec<WidgetItem> {
         devices
             .iter()
-            .filter(|d| !d.hidden && !d.sleeping)
+            .filter(|d| !d.hidden && !d.sleeping && !hidden_in_widgets.contains(&d.id))
             .take(MAX_WIDGET_DEVICES)
             .map(|d| WidgetItem {
                 category: d.category,
@@ -751,7 +754,7 @@ mod platform {
                 return;
             }
 
-            let items = collect_widget_items(&snap.devices);
+            let items = collect_widget_items(&snap.devices, &snap.config.hidden_in_widgets);
             if items.is_empty() {
                 // Grace period (~1.2s) before hiding so transient empty states (e.g. toggling
                 // Demo mode off while real providers refresh) never cause the widget to flicker.
@@ -1061,17 +1064,28 @@ mod tests {
             make_dev("h", DeviceCategory::Headphones, Some(72), false, false),
             make_dev("hidden", DeviceCategory::Mouse, Some(50), true, false),
             make_dev("sleep", DeviceCategory::Keyboard, Some(40), false, true),
+            make_dev(
+                "widget_hidden",
+                DeviceCategory::Stylus,
+                Some(55),
+                false,
+                false,
+            ),
             make_dev("m", DeviceCategory::Mouse, Some(71), false, false),
             make_dev("k", DeviceCategory::Keyboard, Some(88), false, false),
             make_dev("g", DeviceCategory::Gamepad, Some(64), false, false),
             make_dev("extra", DeviceCategory::Earbuds, Some(99), false, false),
         ];
-        let items = collect_widget_items(&devs);
+        let mut hidden_in_widgets = std::collections::HashSet::new();
+        hidden_in_widgets.insert("widget_hidden".to_string());
+
+        let items = collect_widget_items(&devs, &hidden_in_widgets);
         assert_eq!(items.len(), 4);
         assert_eq!(items[0].percent, Some(72));
         assert_eq!(items[1].percent, Some(71));
         assert_eq!(items[2].percent, Some(88));
         assert_eq!(items[3].percent, Some(64));
+        assert!(items.iter().all(|i| i.category != DeviceCategory::Stylus));
     }
 
     #[test]

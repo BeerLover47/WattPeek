@@ -1,5 +1,6 @@
+use crate::model::DeviceCategory;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Application UI language (English by default, Russian as secondary).
@@ -201,6 +202,9 @@ pub struct AppConfig {
     pub hotkey: String,
     pub check_updates: bool,
     pub hidden_devices: HashSet<String>,
+    pub hidden_in_widgets: HashSet<String>,
+    pub device_aliases: HashMap<String, String>,
+    pub device_categories: HashMap<String, DeviceCategory>,
     /// Saved HUD window inner size `[width, height]` (None = default size).
     pub hud_size: Option<[f32; 2]>,
     /// UI zoom factor (1.0 = 100%).
@@ -217,6 +221,7 @@ pub const UI_SCALE_MAX: f32 = 1.5;
 const MAX_CONFIG_FILE_BYTES: u64 = 512 * 1024;
 const MAX_HIDDEN_DEVICES: usize = 256;
 const MAX_DEVICE_ID_BYTES: usize = 256;
+const MAX_DEVICE_ALIAS_CHARS: usize = 64;
 
 /// Clamps a HUD size to the allowed range; returns None for non-finite values.
 pub fn clamp_hud_size(size: [f32; 2]) -> Option<[f32; 2]> {
@@ -266,6 +271,9 @@ impl Default for AppConfig {
             hotkey: "Ctrl+Shift+B".to_string(),
             check_updates: true,
             hidden_devices: HashSet::new(),
+            hidden_in_widgets: HashSet::new(),
+            device_aliases: HashMap::new(),
+            device_categories: HashMap::new(),
             hud_size: None,
             ui_scale: 1.0,
         }
@@ -295,21 +303,47 @@ impl AppConfig {
         }
         self.hud_size = self.hud_size.and_then(clamp_hud_size);
         self.ui_scale = clamp_ui_scale(self.ui_scale);
-        if self.hidden_devices.len() > MAX_HIDDEN_DEVICES
-            || self
-                .hidden_devices
-                .iter()
-                .any(|id| id.is_empty() || id.len() > MAX_DEVICE_ID_BYTES)
-        {
-            let mut kept: Vec<String> = self
-                .hidden_devices
-                .into_iter()
-                .filter(|id| !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES)
-                .collect();
-            kept.sort();
-            kept.truncate(MAX_HIDDEN_DEVICES);
-            self.hidden_devices = kept.into_iter().collect();
+        sanitize_device_id_set(&mut self.hidden_devices);
+        sanitize_device_id_set(&mut self.hidden_in_widgets);
+
+        let mut aliases: Vec<(String, String)> = self
+            .device_aliases
+            .into_iter()
+            .filter_map(|(id, alias)| {
+                if id.is_empty() || id.len() > MAX_DEVICE_ID_BYTES {
+                    return None;
+                }
+                let stripped: String = alias.chars().filter(|c| !c.is_control()).collect();
+                let truncated: String = stripped
+                    .trim()
+                    .chars()
+                    .take(MAX_DEVICE_ALIAS_CHARS)
+                    .collect();
+                let cleaned = truncated.trim().to_string();
+                if cleaned.is_empty() {
+                    None
+                } else {
+                    Some((id, cleaned))
+                }
+            })
+            .collect();
+        if aliases.len() > MAX_HIDDEN_DEVICES {
+            aliases.sort_by(|a, b| a.0.cmp(&b.0));
+            aliases.truncate(MAX_HIDDEN_DEVICES);
         }
+        self.device_aliases = aliases.into_iter().collect();
+
+        let mut categories: Vec<(String, DeviceCategory)> = self
+            .device_categories
+            .into_iter()
+            .filter(|(id, _)| !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES)
+            .collect();
+        if categories.len() > MAX_HIDDEN_DEVICES {
+            categories.sort_by(|a, b| a.0.cmp(&b.0));
+            categories.truncate(MAX_HIDDEN_DEVICES);
+        }
+        self.device_categories = categories.into_iter().collect();
+
         self
     }
 
@@ -375,6 +409,22 @@ impl AppConfig {
             write_config_bytes(path, json.as_bytes())?;
         }
         Ok(())
+    }
+}
+
+fn sanitize_device_id_set(set: &mut HashSet<String>) {
+    if set.len() > MAX_HIDDEN_DEVICES
+        || set
+            .iter()
+            .any(|id| id.is_empty() || id.len() > MAX_DEVICE_ID_BYTES)
+    {
+        let mut kept: Vec<String> = set
+            .drain()
+            .filter(|id| !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES)
+            .collect();
+        kept.sort();
+        kept.truncate(MAX_HIDDEN_DEVICES);
+        *set = kept.into_iter().collect();
     }
 }
 
@@ -569,5 +619,93 @@ mod tests {
             .hidden_devices
             .iter()
             .all(|id| !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES));
+    }
+
+    #[test]
+    fn legacy_json_without_device_overrides_uses_empty_defaults() {
+        let cfg: AppConfig = serde_json::from_str(
+            r#"{"poll_interval_secs":30,"show_device_names":true,"hidden_devices":["dev:1"]}"#,
+        )
+        .expect("legacy config without per-device override fields");
+        assert!(cfg.hidden_in_widgets.is_empty());
+        assert!(cfg.device_aliases.is_empty());
+        assert!(cfg.device_categories.is_empty());
+        let clean = cfg.sanitized();
+        assert!(clean.hidden_in_widgets.is_empty());
+        assert!(clean.device_aliases.is_empty());
+        assert!(clean.device_categories.is_empty());
+    }
+
+    #[test]
+    fn device_overrides_and_hidden_in_widgets_are_sanitized() {
+        let mut cfg = AppConfig::default();
+
+        // hidden_in_widgets: invalid entries + >256 entries
+        cfg.hidden_in_widgets.insert(String::new());
+        cfg.hidden_in_widgets
+            .insert("w".repeat(MAX_DEVICE_ID_BYTES + 1));
+        for i in 0..300 {
+            cfg.hidden_in_widgets.insert(format!("wdev:{i:03}"));
+        }
+
+        // device_aliases: invalid keys, control chars, trimming, >64 char truncation, empty after strip
+        cfg.device_aliases
+            .insert(String::new(), "Empty Key".to_string());
+        cfg.device_aliases
+            .insert("k".repeat(MAX_DEVICE_ID_BYTES + 1), "Long Key".to_string());
+        cfg.device_aliases
+            .insert("dev:blank".to_string(), " \t\n\r\x07 ".to_string());
+        cfg.device_aliases.insert(
+            "dev:ctrl".to_string(),
+            "  My\x00\n\t Mouse\x1b  ".to_string(),
+        );
+        let long_alias = format!("  {}   extra  ", "a".repeat(62));
+        cfg.device_aliases
+            .insert("dev:long".to_string(), long_alias);
+
+        let clean = cfg.sanitized();
+        assert_eq!(clean.hidden_in_widgets.len(), MAX_HIDDEN_DEVICES);
+        assert!(clean
+            .hidden_in_widgets
+            .iter()
+            .all(|id| !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES));
+        assert!(clean.hidden_in_widgets.contains("wdev:000"));
+        assert!(!clean.hidden_in_widgets.contains("wdev:299"));
+
+        assert!(!clean.device_aliases.contains_key(""));
+        assert!(!clean.device_aliases.contains_key("dev:blank"));
+        assert_eq!(
+            clean.device_aliases.get("dev:ctrl").map(String::as_str),
+            Some("My Mouse")
+        );
+        // 62 'a's + 2 spaces truncated to 64 chars, then trimmed again -> 62 'a's
+        assert_eq!(
+            clean.device_aliases.get("dev:long").map(String::as_str),
+            Some("a".repeat(62).as_str())
+        );
+
+        // Cap device_aliases and device_categories at 256 deterministically by sorted key
+        let mut big = AppConfig::default();
+        big.device_categories
+            .insert(String::new(), DeviceCategory::Mouse);
+        big.device_categories.insert(
+            "c".repeat(MAX_DEVICE_ID_BYTES + 1),
+            DeviceCategory::Keyboard,
+        );
+        for i in 0..300 {
+            let key = format!("dev:{i:03}");
+            big.device_aliases.insert(key.clone(), format!("Alias {i}"));
+            big.device_categories.insert(key, DeviceCategory::Gamepad);
+        }
+        let clean_big = big.sanitized();
+        assert_eq!(clean_big.device_aliases.len(), MAX_HIDDEN_DEVICES);
+        assert!(clean_big.device_aliases.contains_key("dev:000"));
+        assert!(clean_big.device_aliases.contains_key("dev:255"));
+        assert!(!clean_big.device_aliases.contains_key("dev:256"));
+
+        assert_eq!(clean_big.device_categories.len(), MAX_HIDDEN_DEVICES);
+        assert!(clean_big.device_categories.contains_key("dev:000"));
+        assert!(clean_big.device_categories.contains_key("dev:255"));
+        assert!(!clean_big.device_categories.contains_key("dev:256"));
     }
 }

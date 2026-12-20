@@ -140,7 +140,7 @@ impl DaemonBackend {
                 }
                 ClientMsg::ShowHud => backend.show_hud(),
                 ClientMsg::ToggleHud => backend.toggle_hud(),
-                ClientMsg::UpdateConfig(cfg) => backend.set_config(cfg),
+                ClientMsg::UpdateConfig(cfg) => backend.set_config(*cfg),
                 ClientMsg::SetAutostart(enable) => {
                     if let Err(err) = crate::autostart::set_enabled(enable) {
                         warn!("Failed to update autostart: {err}");

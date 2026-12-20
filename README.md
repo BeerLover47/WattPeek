@@ -29,6 +29,9 @@
 
 </div>
 
+> [!TIP]
+> **Device missing or not showing up?** Open **Settings → Advanced → Diagnostics → Request device** — it copies your probe report and opens a pre-filled GitHub form.
+
 <div align="center">
 
 <p><strong>Taskbar widget (Windows)</strong></p>
@@ -50,8 +53,8 @@
 
 - **Taskbar widget & gaming overlay (Windows)** — transparent battery strip on the taskbar plus a compact overlay over games with corner presets or drag placement.
 - **Resizable HUD & themes** — drag any edge or corner to resize the grid, adjust UI scale, and choose Auto (System) or 10 color themes.
-- **24h / 7d discharge graph** — click any device tile to view battery history, hover for exact readings, and see estimated remaining battery life; right-click hides a device.
-- **Smart tray & notifications** — Raiju icon turns crimson when an active device runs low, keeps track of sleeping devices, and alerts on low battery or full charge.
+- **24h / 7d discharge graph & quick controls** — click any device tile to view battery history, hover for exact readings, and see estimated remaining battery life; right-click to rename, change device type, toggle taskbar/mini-bar visibility, or hide.
+- **Smart tray & notifications** — Raiju icon turns green while charging and crimson when an active device runs low, keeps track of sleeping devices, and alerts on low battery or full charge.
 - **Global hotkey & 1-click updates** — toggle the HUD with `Ctrl+Shift+B` (customizable on Windows) or hide with `Esc`, and update Windows builds in one click from Settings.
 
 > [!NOTE]
@@ -71,8 +74,6 @@
 
 > [!NOTE]
 > **Gamepads**: Xbox controllers over XInput report coarse battery steps (~100 / 70 / 40 / 10%), and DualSense / DS4 report in 10% steps. Wired controllers without a battery do not display a percentage.
-
-Device missing? Open **Settings → Advanced → Diagnostics → Request device** — it copies your probe report and opens a pre-filled GitHub form.
 
 ## Installation
 

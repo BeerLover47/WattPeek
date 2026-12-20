@@ -1,4 +1,4 @@
-use battmon_core::{ConnectionKind, NotificationEvent, UiLanguage};
+use battmon_core::{ConnectionKind, DeviceCategory, NotificationEvent, UiLanguage};
 
 #[inline]
 fn tr(lang: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
@@ -292,8 +292,60 @@ pub fn connection_label(kind: ConnectionKind, lang: UiLanguage) -> &'static str 
     }
 }
 
+pub fn ctx_rename_device(lang: UiLanguage) -> &'static str {
+    tr(lang, "Rename…", "Переименовать…")
+}
+
+pub fn ctx_device_type(lang: UiLanguage) -> &'static str {
+    tr(lang, "Device type", "Тип устройства")
+}
+
+pub fn ctx_type_auto(lang: UiLanguage) -> &'static str {
+    tr(lang, "Auto", "Авто")
+}
+
+pub fn category_picker_label(cat: DeviceCategory, lang: UiLanguage) -> &'static str {
+    match cat {
+        DeviceCategory::Headphones => tr(lang, "Headphones", "Наушники"),
+        DeviceCategory::Earbuds => tr(lang, "Earbuds (TWS)", "Вкладыши (TWS)"),
+        DeviceCategory::Mouse => tr(lang, "Mouse", "Мышь"),
+        DeviceCategory::Keyboard => tr(lang, "Keyboard", "Клавиатура"),
+        DeviceCategory::Gamepad => tr(lang, "Gamepad", "Геймпад"),
+        DeviceCategory::Stylus => tr(lang, "Stylus", "Стилус"),
+        DeviceCategory::Other => tr(lang, "Other", "Другое"),
+    }
+}
+
+pub fn ctx_show_in_widgets(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Show in taskbar & mini-bar",
+        "Показывать в таскбаре и мини-баре",
+    )
+}
+
 pub fn ctx_hide_device(lang: UiLanguage) -> &'static str {
     tr(lang, "Hide device", "Скрыть устройство")
+}
+
+pub fn rename_modal_title(lang: UiLanguage) -> &'static str {
+    tr(lang, "Rename device", "Переименовать устройство")
+}
+
+pub fn rename_modal_placeholder(lang: UiLanguage) -> &'static str {
+    tr(lang, "Custom name…", "Своё название…")
+}
+
+pub fn rename_save(lang: UiLanguage) -> &'static str {
+    tr(lang, "Save", "Сохранить")
+}
+
+pub fn rename_reset(lang: UiLanguage) -> &'static str {
+    tr(lang, "Reset", "Сбросить")
+}
+
+pub fn rename_cancel(lang: UiLanguage) -> &'static str {
+    tr(lang, "Cancel", "Отмена")
 }
 
 // Footer

@@ -17,6 +17,12 @@ use std::sync::Arc;
 use theme::{LayoutStyle, ThemePalette};
 use widgets::{action_pill_button, ButtonColors, SmoothScrollState};
 
+pub(super) struct RenameModalState {
+    pub device_id: String,
+    pub draft: String,
+    pub focus_requested: bool,
+}
+
 pub struct WattPeekApp {
     client: Arc<HudClient>,
     show_settings: bool,
@@ -24,6 +30,7 @@ pub struct WattPeekApp {
     show_diagnostics: bool,
     diag_copied_until: Option<f64>,
     show_close_modal: bool,
+    pub(super) rename_modal: Option<RenameModalState>,
     applied_theme: Option<UiTheme>,
     logo_texture: Option<egui::TextureHandle>,
     settings_scroll: SmoothScrollState,
@@ -126,6 +133,7 @@ impl WattPeekApp {
             show_diagnostics: false,
             diag_copied_until: None,
             show_close_modal: false,
+            rename_modal: None,
             applied_theme: Some(initial_resolved),
             logo_texture,
             settings_scroll: SmoothScrollState::default(),
@@ -168,7 +176,7 @@ impl WattPeekApp {
     /// hands the drag over to the OS via `BeginResize`. Only active in the full HUD.
     fn handle_frameless_resize(&mut self, ctx: &egui::Context) {
         self.resize_hover = None;
-        if self.mini_mode || self.show_close_modal {
+        if self.mini_mode || self.show_close_modal || self.rename_modal.is_some() {
             return;
         }
         let screen = ctx.screen_rect();
@@ -307,6 +315,8 @@ impl eframe::App for WattPeekApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.recording_hotkey {
                 self.recording_hotkey = false;
+            } else if self.rename_modal.is_some() {
+                self.rename_modal = None;
             } else if self.show_close_modal {
                 self.show_close_modal = false;
             } else if !ctx.wants_keyboard_input() {
@@ -441,6 +451,9 @@ impl eframe::App for WattPeekApp {
 
         if self.show_close_modal {
             self.render_close_modal(ctx, &pal, style, cfg.language);
+        }
+        if self.rename_modal.is_some() {
+            self.render_rename_modal(ctx, &pal, style, cfg);
         }
 
         // Resize cursor wins over any widget hover cursor set during this frame.
