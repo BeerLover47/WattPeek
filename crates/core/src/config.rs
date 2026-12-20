@@ -174,6 +174,16 @@ pub enum TaskbarPosition {
     Custom,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarStyle {
+    #[default]
+    MicroBar,
+    MiniRing,
+    Compact,
+    Minimal,
+}
+
 /// Persistent user configuration for WattPeek.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -194,6 +204,7 @@ pub struct AppConfig {
     pub fast_polling: bool,
     pub taskbar_widget: bool,
     pub taskbar_position: TaskbarPosition,
+    pub taskbar_style: TaskbarStyle,
     pub taskbar_custom_x: Option<f32>,
     pub mini_mode: bool,
     pub mini_position: OverlayPosition,
@@ -263,6 +274,7 @@ impl Default for AppConfig {
             fast_polling: false,
             taskbar_widget: true,
             taskbar_position: TaskbarPosition::NearTray,
+            taskbar_style: TaskbarStyle::MicroBar,
             taskbar_custom_x: None,
             mini_mode: false,
             mini_position: OverlayPosition::TopRight,
@@ -487,6 +499,33 @@ mod tests {
         .sanitized();
         assert_eq!(custom.taskbar_position, TaskbarPosition::Custom);
         assert_eq!(custom.taskbar_custom_x, Some(1.0));
+    }
+
+    #[test]
+    fn taskbar_style_defaults_and_round_trips() {
+        let cfg: AppConfig = serde_json::from_str("{}").expect("empty config should deserialize");
+        assert_eq!(cfg.taskbar_style, TaskbarStyle::MicroBar);
+
+        let legacy: AppConfig =
+            serde_json::from_str(r#"{"taskbar_widget":true,"taskbar_position":"left"}"#)
+                .expect("legacy config without taskbar_style should deserialize");
+        assert_eq!(legacy.taskbar_style, TaskbarStyle::MicroBar);
+
+        for (raw, expected) in [
+            ("micro_bar", TaskbarStyle::MicroBar),
+            ("mini_ring", TaskbarStyle::MiniRing),
+            ("compact", TaskbarStyle::Compact),
+            ("minimal", TaskbarStyle::Minimal),
+        ] {
+            let json = format!(r#"{{"taskbar_style":"{raw}"}}"#);
+            let parsed: AppConfig =
+                serde_json::from_str(&json).expect("taskbar_style should deserialize");
+            assert_eq!(parsed.taskbar_style, expected);
+            assert_eq!(
+                serde_json::to_string(&expected).unwrap(),
+                format!(r#""{raw}""#)
+            );
+        }
     }
 
     #[test]

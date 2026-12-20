@@ -44,6 +44,8 @@ pub struct SnapshotDto {
     pub update: Option<UpdateInfo>,
     #[serde(default)]
     pub update_status: UpdateStatus,
+    #[serde(default)]
+    pub taskbar_repositioning: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +57,7 @@ pub enum ClientMsg {
     ToggleHud,
     UpdateConfig(Box<AppConfig>),
     SetAutostart(bool),
+    SetTaskbarReposition(bool),
     RefreshNow,
     CheckUpdatesNow,
     InstallUpdate,
@@ -383,6 +386,7 @@ impl HudClient {
                 histories: HashMap::new(),
                 update: None,
                 update_status: UpdateStatus::Idle,
+                taskbar_repositioning: false,
             }),
             ctx: Mutex::new(None),
             restore_full_hud: AtomicBool::new(false),
@@ -539,6 +543,7 @@ mod tests {
         assert!(dto.autostart_enabled);
         assert!(dto.histories.is_empty());
         assert_eq!(dto.update, None);
+        assert!(!dto.taskbar_repositioning);
     }
 
     #[test]
@@ -568,6 +573,7 @@ mod tests {
             histories: histories.clone(),
             update: Some(update.clone()),
             update_status: UpdateStatus::Available,
+            taskbar_repositioning: true,
         };
 
         let json = serde_json::to_string(&original).expect("SnapshotDto should serialize");
@@ -600,6 +606,15 @@ mod tests {
         let decoded: ClientMsg =
             serde_json::from_str(&json).expect("ClientMsg::ToggleHud should deserialize");
         assert!(matches!(decoded, ClientMsg::ToggleHud));
+
+        let repo_json = serde_json::to_string(&ClientMsg::SetTaskbarReposition(true))
+            .expect("ClientMsg::SetTaskbarReposition should serialize");
+        let repo_decoded: ClientMsg = serde_json::from_str(&repo_json)
+            .expect("ClientMsg::SetTaskbarReposition should deserialize");
+        assert!(matches!(
+            repo_decoded,
+            ClientMsg::SetTaskbarReposition(true)
+        ));
     }
 
     #[test]

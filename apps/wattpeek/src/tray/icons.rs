@@ -128,8 +128,7 @@ pub(super) fn render_symbolic_rgba(glyph: TrayGlyph) -> Vec<u8> {
     rgba
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(super) fn render_app_logo_rgba() -> (Vec<u8>, u32, u32) {
+fn load_raiju_base_rgba() -> (Vec<u8>, u32, u32) {
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_64.png"))
     {
         return (icon.rgba, icon.width, icon.height);
@@ -137,47 +136,77 @@ pub(super) fn render_app_logo_rgba() -> (Vec<u8>, u32, u32) {
     (render_symbolic_rgba(TrayGlyph::Battery), 24, 24)
 }
 
-/// Renders a crimson-red alert variant of the Raiju app logo for the Windows tray
-/// when any active device drops to or below the low-battery threshold.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(super) fn render_app_logo_low_rgba() -> (Vec<u8>, u32, u32) {
-    let (mut rgba, w, h) = render_app_logo_rgba();
-    for px in rgba.as_chunks_mut::<4>().0 {
-        let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
-        if a == 0 {
-            continue;
-        }
-        // Shift emerald/cyan Raiju emblem pixels to fiery crimson while preserving
-        // the dark rounded tile background and crisp white eye.
-        let max_gb = g.max(b);
-        if max_gb > r.saturating_add(18) && max_gb > 60 {
-            let v = max_gb as f32 / 255.0;
-            px[0] = (248.0 * v.powf(0.75)).clamp(0.0, 255.0) as u8;
-            px[1] = (52.0 * v).clamp(0.0, 255.0) as u8;
-            px[2] = (82.0 * v).clamp(0.0, 255.0) as u8;
+/// Renders the transparent-background Raiju silhouette for the tray icon and HUD header.
+/// When `light_surface` is `true`, deepens the emerald/cyan gradient slightly for crisp
+/// contrast against light taskbars and light HUD themes while keeping the white eye bright.
+pub(crate) fn render_app_logo_rgba(light_surface: bool) -> (Vec<u8>, u32, u32) {
+    let (mut rgba, w, h) = load_raiju_base_rgba();
+    if light_surface {
+        for px in rgba.as_chunks_mut::<4>().0 {
+            let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
+            if a == 0 {
+                continue;
+            }
+            let max_gb = g.max(b);
+            if max_gb > r.saturating_add(18) && max_gb > 50 {
+                px[0] = (r as f32 * 0.72).round().clamp(0.0, 255.0) as u8;
+                px[1] = (g as f32 * 0.80).round().clamp(0.0, 255.0) as u8;
+                px[2] = (b as f32 * 0.84).round().clamp(0.0, 255.0) as u8;
+            }
         }
     }
     (rgba, w, h)
 }
 
-/// Renders a vivid electric green charging variant of the Raiju app logo for the Windows tray
-/// when any active device is charging (and no active non-charging device is at low battery).
+/// Renders a crimson-red alert variant of the transparent Raiju silhouette for the Windows tray
+/// when any active device drops to or below the low-battery threshold.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(super) fn render_app_logo_charging_rgba() -> (Vec<u8>, u32, u32) {
-    let (mut rgba, w, h) = render_app_logo_rgba();
+pub(super) fn render_app_logo_low_rgba(light_surface: bool) -> (Vec<u8>, u32, u32) {
+    let (mut rgba, w, h) = load_raiju_base_rgba();
     for px in rgba.as_chunks_mut::<4>().0 {
         let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
         if a == 0 {
             continue;
         }
-        // Shift emerald/cyan Raiju emblem pixels to vivid electric charging green while
-        // preserving the dark rounded tile background and crisp white eye.
         let max_gb = g.max(b);
-        if max_gb > r.saturating_add(18) && max_gb > 60 {
+        if max_gb > r.saturating_add(18) && max_gb > 50 {
             let v = max_gb as f32 / 255.0;
-            px[0] = (56.0 * v).clamp(0.0, 255.0) as u8;
-            px[1] = (250.0 * v.powf(0.72)).clamp(0.0, 255.0) as u8;
-            px[2] = (92.0 * v).clamp(0.0, 255.0) as u8;
+            if light_surface {
+                px[0] = (220.0 * v.powf(0.78)).clamp(0.0, 255.0) as u8;
+                px[1] = (34.0 * v).clamp(0.0, 255.0) as u8;
+                px[2] = (58.0 * v).clamp(0.0, 255.0) as u8;
+            } else {
+                px[0] = (248.0 * v.powf(0.75)).clamp(0.0, 255.0) as u8;
+                px[1] = (52.0 * v).clamp(0.0, 255.0) as u8;
+                px[2] = (82.0 * v).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    (rgba, w, h)
+}
+
+/// Renders a vivid electric green charging variant of the transparent Raiju silhouette for the
+/// Windows tray when any active device is charging (and none are low-battery).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) fn render_app_logo_charging_rgba(light_surface: bool) -> (Vec<u8>, u32, u32) {
+    let (mut rgba, w, h) = load_raiju_base_rgba();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
+        if a == 0 {
+            continue;
+        }
+        let max_gb = g.max(b);
+        if max_gb > r.saturating_add(18) && max_gb > 50 {
+            let v = max_gb as f32 / 255.0;
+            if light_surface {
+                px[0] = (16.0 * v).clamp(0.0, 255.0) as u8;
+                px[1] = (188.0 * v.powf(0.78)).clamp(0.0, 255.0) as u8;
+                px[2] = (82.0 * v).clamp(0.0, 255.0) as u8;
+            } else {
+                px[0] = (56.0 * v).clamp(0.0, 255.0) as u8;
+                px[1] = (250.0 * v.powf(0.72)).clamp(0.0, 255.0) as u8;
+                px[2] = (92.0 * v).clamp(0.0, 255.0) as u8;
+            }
         }
     }
     (rgba, w, h)

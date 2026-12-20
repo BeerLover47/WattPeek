@@ -149,6 +149,8 @@ impl TrayGlyph {
     }
 }
 
+pub(crate) use icons::render_app_logo_rgba;
+
 #[cfg(target_os = "linux")]
 pub use linux::spawn_tray;
 
@@ -209,47 +211,81 @@ mod tests {
 
     #[test]
     fn renders_app_logo_rgba() {
-        let (rgba, w, h) = render_app_logo_rgba();
-        assert!(w >= 24 && h >= 24);
-        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        for light_surface in [false, true] {
+            let (rgba, w, h) = render_app_logo_rgba(light_surface);
+            assert_eq!((w, h), (64, 64));
+            assert_eq!(rgba.len(), (w * h * 4) as usize);
+            // Corners must be transparent (no dark rounded square tile backdrop).
+            assert_eq!(rgba[3], 0, "top-left corner should be transparent");
+            assert_eq!(
+                rgba[((w - 1) * 4 + 3) as usize],
+                0,
+                "top-right corner should be transparent"
+            );
+            assert_eq!(
+                rgba[(((h - 1) * w) * 4 + 3) as usize],
+                0,
+                "bottom-left corner should be transparent"
+            );
+            assert_eq!(
+                rgba[(((h - 1) * w + (w - 1)) * 4 + 3) as usize],
+                0,
+                "bottom-right corner should be transparent"
+            );
 
-        let (low_rgba, lw, lh) = render_app_logo_low_rgba();
-        assert_eq!((lw, lh), (w, h));
-        assert_eq!(low_rgba.len(), rgba.len());
-        let red_pixels = low_rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| px[3] > 100 && px[0] > px[1].saturating_add(80))
-            .count();
-        assert!(
-            red_pixels > 50,
-            "expected red alert emblem pixels in low-battery Raiju logo, got {red_pixels}"
+            let (low_rgba, lw, lh) = render_app_logo_low_rgba(light_surface);
+            assert_eq!((lw, lh), (w, h));
+            assert_eq!(low_rgba.len(), rgba.len());
+            let red_pixels = low_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 100 && px[0] > px[1].saturating_add(80))
+                .count();
+            assert!(
+                red_pixels > 50,
+                "expected red alert emblem pixels in low-battery Raiju logo (light={light_surface}), got {red_pixels}"
+            );
+        }
+
+        let (dark_rgba, _, _) = render_app_logo_rgba(false);
+        let (light_rgba, _, _) = render_app_logo_rgba(true);
+        assert_ne!(
+            dark_rgba, light_rgba,
+            "light surface variant should deepen body contrast"
         );
     }
 
     #[test]
     fn renders_charging_logo_rgba_with_green_emblem() {
-        let (charging_rgba, w, h) = render_app_logo_charging_rgba();
-        assert_eq!((w, h), (64, 64));
-        assert_eq!(charging_rgba.len(), (w * h * 4) as usize);
+        for light_surface in [false, true] {
+            let (charging_rgba, w, h) = render_app_logo_charging_rgba(light_surface);
+            assert_eq!((w, h), (64, 64));
+            assert_eq!(charging_rgba.len(), (w * h * 4) as usize);
+            assert_eq!(
+                charging_rgba[3], 0,
+                "charging logo corner must stay transparent"
+            );
 
-        let (low_rgba, lw, lh) = render_app_logo_low_rgba();
-        assert_eq!((lw, lh), (w, h));
-        assert_ne!(charging_rgba, low_rgba);
+            let (low_rgba, lw, lh) = render_app_logo_low_rgba(light_surface);
+            assert_eq!((lw, lh), (w, h));
+            assert_ne!(charging_rgba, low_rgba);
 
-        let green_pixels = charging_rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| {
-                px[3] > 100 && px[1] > px[0].saturating_add(80) && px[1] > px[2].saturating_add(60)
-            })
-            .count();
-        assert!(
-            green_pixels > 50,
-            "expected vivid green emblem pixels in charging Raiju logo, got {green_pixels}"
-        );
+            let green_pixels = charging_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| {
+                    px[3] > 100
+                        && px[1] > px[0].saturating_add(80)
+                        && px[1] > px[2].saturating_add(40)
+                })
+                .count();
+            assert!(
+                green_pixels > 50,
+                "expected vivid green emblem pixels in charging Raiju logo (light={light_surface}), got {green_pixels}"
+            );
+        }
     }
 
     #[cfg(target_os = "windows")]

@@ -293,7 +293,20 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
     res
 }
 
+#[cfg(target_os = "windows")]
+fn harden_dll_search_order() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "windows")]
+    harden_dll_search_order();
+
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let is_hud = raw_args.first().map(String::as_str) == Some("--hud");
     init_logging(is_hud);

@@ -498,7 +498,8 @@ impl WattPeekApp {
                             );
                         }
 
-                        let accent = level_color(dev.percent, dev.charging, pal.is_light);
+                        let accent =
+                            level_color(dev.percent, dev.charging, cfg.low_threshold, pal.is_light);
                         let icon_col = if dev.percent.is_some() {
                             pal.text
                         } else {

@@ -6,7 +6,10 @@ use battmon_core::{ChargingState, DeviceBattery, UiLanguage, UiTheme};
 use std::sync::Arc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::Foundation::FreeLibrary;
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, PostMessageW, TranslateMessage, MSG, WM_APP,
 };
@@ -50,11 +53,11 @@ pub(super) fn resolve_tray_logo_state(
     }
 }
 
-fn render_logo_for_state(state: TrayLogoState) -> (Vec<u8>, u32, u32) {
+fn render_logo_for_state(state: TrayLogoState, light_taskbar: bool) -> (Vec<u8>, u32, u32) {
     match state {
-        TrayLogoState::Normal => render_app_logo_rgba(),
-        TrayLogoState::Charging => render_app_logo_charging_rgba(),
-        TrayLogoState::LowBattery => render_app_logo_low_rgba(),
+        TrayLogoState::Normal => render_app_logo_rgba(light_taskbar),
+        TrayLogoState::Charging => render_app_logo_charging_rgba(light_taskbar),
+        TrayLogoState::LowBattery => render_app_logo_low_rgba(light_taskbar),
     }
 }
 
@@ -68,7 +71,11 @@ fn apply_win32_menu_theme(is_light: bool) {
     let mode: i32 = if is_light { 3 } else { 2 };
     let dll_name: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
     unsafe {
-        let hmod = LoadLibraryW(dll_name.as_ptr());
+        let hmod = LoadLibraryExW(
+            dll_name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
         if hmod.is_null() {
             return;
         }
@@ -80,6 +87,7 @@ fn apply_win32_menu_theme(is_light: bool) {
             let flush: FlushMenuThemesFn = std::mem::transmute(proc);
             flush();
         }
+        FreeLibrary(hmod);
     }
 }
 
@@ -141,14 +149,36 @@ fn build_windows_menu(
     (menu, sig)
 }
 
+fn read_tray_icon_rect(tray: &TrayIcon) -> Option<[i32; 4]> {
+    let r = tray.rect()?;
+    let x = r.position.x;
+    let y = r.position.y;
+    if !x.is_finite()
+        || !y.is_finite()
+        || r.size.width == 0
+        || r.size.height == 0
+        || r.size.width > 512
+        || r.size.height > 512
+    {
+        return None;
+    }
+    let left = x.round().clamp(-32_768.0, 32_768.0) as i32;
+    let top = y.round().clamp(-32_768.0, 32_768.0) as i32;
+    let right = left.saturating_add(r.size.width as i32);
+    let bottom = top.saturating_add(r.size.height as i32);
+    Some([left, top, right, bottom])
+}
+
 fn refresh_windows_tray(
     tray: &TrayIcon,
     backend: &DaemonBackend,
     last_tooltip: &mut String,
     last_menu_sig: &mut Vec<String>,
     last_light_theme: &mut bool,
+    last_taskbar_light: &mut bool,
     last_logo_state: &mut TrayLogoState,
 ) {
+    backend.set_tray_icon_rect(read_tray_icon_rect(tray));
     let snap = backend.snapshot();
     let lang = snap.config.language;
     let light = is_light_theme(snap.config.theme);
@@ -157,13 +187,15 @@ fn refresh_windows_tray(
         *last_light_theme = light;
     }
 
+    let taskbar_light = crate::system_theme::is_taskbar_light();
     let logo_state = resolve_tray_logo_state(&snap.devices, snap.config.low_threshold);
-    if *last_logo_state != logo_state {
-        let (rgba, w, h) = render_logo_for_state(logo_state);
+    if *last_logo_state != logo_state || *last_taskbar_light != taskbar_light {
+        let (rgba, w, h) = render_logo_for_state(logo_state, taskbar_light);
         if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
             let _ = tray.set_icon(Some(icon));
         }
         *last_logo_state = logo_state;
+        *last_taskbar_light = taskbar_light;
     }
 
     let tooltip = format_win_tooltip(&snap.devices, lang);
@@ -211,9 +243,10 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
             lang,
         );
         let mut last_tooltip = initial_tooltip.clone();
+        let mut last_taskbar_light = crate::system_theme::is_taskbar_light();
         let mut last_logo_state = resolve_tray_logo_state(&snap.devices, snap.config.low_threshold);
 
-        let (rgba, w, h) = render_logo_for_state(last_logo_state);
+        let (rgba, w, h) = render_logo_for_state(last_logo_state, last_taskbar_light);
         let mut builder = TrayIconBuilder::new()
             .with_menu(Box::new(initial_menu))
             .with_menu_on_left_click(true)
@@ -224,6 +257,7 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
         let tray = builder.build();
 
         if let Ok(ref t) = tray {
+            backend.set_tray_icon_rect(read_tray_icon_rect(t));
             let hwnd_raw = t.window_handle() as isize;
             let b_wake = backend.clone();
             rt_handle.spawn(async move {
@@ -252,6 +286,7 @@ pub fn spawn_tray(backend: Arc<DaemonBackend>) {
                             &mut last_tooltip,
                             &mut last_menu_sig,
                             &mut last_light_theme,
+                            &mut last_taskbar_light,
                             &mut last_logo_state,
                         );
                     }

@@ -128,6 +128,7 @@ impl DaemonBackend {
             }
         });
 
+        let mut subscribed = false;
         while let Ok(Some(line)) = Self::read_capped_line(&mut reader, IPC_MAX_LINE_BYTES).await {
             let Ok(cmd) = serde_json::from_str::<ClientMsg>(&line) else {
                 warn!("Closing IPC connection after malformed message");
@@ -136,6 +137,7 @@ impl DaemonBackend {
             match cmd {
                 ClientMsg::Auth(_) => {}
                 ClientMsg::Subscribe => {
+                    subscribed = true;
                     let _ = tx_out.try_send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
                 }
                 ClientMsg::ShowHud => backend.show_hud(),
@@ -147,6 +149,9 @@ impl DaemonBackend {
                     }
                     let _ = tx_out.try_send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
                 }
+                ClientMsg::SetTaskbarReposition(active) => {
+                    backend.set_taskbar_repositioning(active);
+                }
                 ClientMsg::RefreshNow => backend.trigger_refresh(),
                 ClientMsg::CheckUpdatesNow => backend.trigger_manual_update_check(),
                 ClientMsg::InstallUpdate => crate::updater::spawn_install_update(backend.clone()),
@@ -155,6 +160,9 @@ impl DaemonBackend {
             }
         }
 
+        if subscribed {
+            backend.set_taskbar_repositioning(false);
+        }
         broadcast_task.abort();
         writer_task.abort();
     }

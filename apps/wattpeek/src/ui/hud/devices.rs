@@ -181,7 +181,12 @@ impl WattPeekApp {
                         }
 
                         if let Some(pct) = dev.percent {
-                            let pct_col = level_color(dev.percent, dev.charging, pal.is_light);
+                            let pct_col = level_color(
+                                dev.percent,
+                                dev.charging,
+                                cfg.low_threshold,
+                                pal.is_light,
+                            );
                             ui.label(
                                 RichText::new(format!("{pct}%"))
                                     .size(11.5)
@@ -258,7 +263,7 @@ impl WattPeekApp {
         width: f32,
     ) {
         let lang = cfg.language;
-        let accent = level_color(dev.percent, dev.charging, pal.is_light);
+        let accent = level_color(dev.percent, dev.charging, cfg.low_threshold, pal.is_light);
         let target = dev.percent.unwrap_or(0) as f32;
         let dt = ui.ctx().input(|i| i.stable_dt).clamp(0.001, 0.05);
         let cur = self

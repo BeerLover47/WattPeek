@@ -44,10 +44,7 @@ impl WattPeekApp {
         ui.horizontal(|ui| {
             if let Some(tex) = &self.logo_texture {
                 let logo_sz = if style.compact_spacing { 18.0 } else { 22.0 };
-                ui.add(
-                    egui::Image::new((tex.id(), Vec2::splat(logo_sz)))
-                        .corner_radius(CornerRadius::same(style.control_radius.min(6))),
-                );
+                ui.add(egui::Image::new((tex.id(), Vec2::splat(logo_sz))));
                 ui.add_space(2.0);
             }
             let mut title_rt = RichText::new("WattPeek")

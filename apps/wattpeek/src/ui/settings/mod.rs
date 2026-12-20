@@ -2,13 +2,15 @@ mod diagnostics;
 mod hotkey_updates;
 
 use crate::i18n;
+#[cfg(target_os = "windows")]
+use crate::ipc::ClientMsg;
 use crate::ipc::{UpdateInfo, UpdateStatus};
 use crate::ui::theme::{LayoutStyle, ThemePalette};
 use crate::ui::widgets::{action_pill_button, toggle_switch, ButtonColors};
 use crate::ui::WattPeekApp;
-#[cfg(target_os = "windows")]
-use battmon_core::TaskbarPosition;
 use battmon_core::{AppConfig, DiagnosticSnapshot, UiLanguage, UiTheme};
+#[cfg(target_os = "windows")]
+use battmon_core::{TaskbarPosition, TaskbarStyle};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Layout, Pos2, RichText, Sense, Stroke, Vec2,
 };
@@ -24,6 +26,8 @@ impl WattPeekApp {
         style: LayoutStyle,
         cfg: &AppConfig,
         autostart_enabled: bool,
+        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+        taskbar_repositioning: bool,
         diagnostics: &DiagnosticSnapshot,
         update: Option<&UpdateInfo>,
         update_status: &UpdateStatus,
@@ -310,62 +314,178 @@ impl WattPeekApp {
                 }
 
                 if cfg.taskbar_widget {
-                    ui.columns(3, |cols| {
-                        let options = [
-                            (TaskbarPosition::Left, i18n::taskbar_pos_left(lang)),
-                            (TaskbarPosition::NearTray, i18n::taskbar_pos_near_tray(lang)),
-                            (TaskbarPosition::Custom, i18n::taskbar_pos_custom(lang)),
-                        ];
-                        for (idx, (pos, label)) in options.into_iter().enumerate() {
-                            let selected = cfg.taskbar_position == pos;
-                            let colors = if selected {
-                                ButtonColors::primary(pal)
-                            } else {
-                                ButtonColors::neutral(pal)
-                            };
-                            let w = cols[idx].available_width();
-                            if action_pill_button(&mut cols[idx], style, label, colors, Some(w))
-                                .clicked()
-                            {
-                                self.client.update_config(|c| {
-                                    c.taskbar_position = pos;
-                                    if pos == TaskbarPosition::Custom
-                                        && c.taskbar_custom_x.is_none()
+                    ui.add_space(2.0);
+                    style.panel_frame(pal, true).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y =
+                            if style.compact_spacing { 5.0 } else { 6.0 };
+
+                        let mut pos_hdr = RichText::new(i18n::taskbar_position_header(lang))
+                            .size(11.0)
+                            .strong()
+                            .color(pal.muted);
+                        if style.use_mono_labels {
+                            pos_hdr = pos_hdr.monospace();
+                        }
+                        ui.label(pos_hdr);
+
+                        let show_left = crate::system_theme::is_taskbar_left_available();
+                        if show_left {
+                            ui.columns(3, |cols| {
+                                let options = [
+                                    (TaskbarPosition::Left, i18n::taskbar_pos_left(lang)),
+                                    (TaskbarPosition::NearTray, i18n::taskbar_pos_near_tray(lang)),
+                                    (TaskbarPosition::Custom, i18n::taskbar_pos_custom(lang)),
+                                ];
+                                for (idx, (pos, label)) in options.into_iter().enumerate() {
+                                    let selected = cfg.taskbar_position == pos;
+                                    let colors = if selected {
+                                        ButtonColors::primary(pal)
+                                    } else {
+                                        ButtonColors::neutral(pal)
+                                    };
+                                    let w = cols[idx].available_width();
+                                    if action_pill_button(
+                                        &mut cols[idx],
+                                        style,
+                                        label,
+                                        colors,
+                                        Some(w),
+                                    )
+                                    .clicked()
                                     {
-                                        c.taskbar_custom_x = Some(0.5);
+                                        self.client.update_config(|c| {
+                                            if pos == TaskbarPosition::Custom
+                                                && c.taskbar_custom_x.is_none()
+                                            {
+                                                c.taskbar_custom_x = Some(
+                                                    if c.taskbar_position == TaskbarPosition::Left {
+                                                        0.0
+                                                    } else {
+                                                        1.0
+                                                    },
+                                                );
+                                            }
+                                            c.taskbar_position = pos;
+                                        });
                                     }
-                                });
+                                }
+                            });
+                        } else {
+                            ui.columns(2, |cols| {
+                                let options = [
+                                    (TaskbarPosition::NearTray, i18n::taskbar_pos_near_tray(lang)),
+                                    (TaskbarPosition::Custom, i18n::taskbar_pos_custom(lang)),
+                                ];
+                                for (idx, (pos, label)) in options.into_iter().enumerate() {
+                                    let selected = match pos {
+                                        TaskbarPosition::NearTray => {
+                                            cfg.taskbar_position != TaskbarPosition::Custom
+                                        }
+                                        _ => cfg.taskbar_position == pos,
+                                    };
+                                    let colors = if selected {
+                                        ButtonColors::primary(pal)
+                                    } else {
+                                        ButtonColors::neutral(pal)
+                                    };
+                                    let w = cols[idx].available_width();
+                                    if action_pill_button(
+                                        &mut cols[idx],
+                                        style,
+                                        label,
+                                        colors,
+                                        Some(w),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.client.update_config(|c| {
+                                            if pos == TaskbarPosition::Custom
+                                                && c.taskbar_custom_x.is_none()
+                                            {
+                                                c.taskbar_custom_x = Some(1.0);
+                                            }
+                                            c.taskbar_position = pos;
+                                        });
+                                    }
+                                }
+                            });
+                        }
+
+                        if cfg.taskbar_position == TaskbarPosition::Custom {
+                            let (btn_label, btn_colors) = if taskbar_repositioning {
+                                (i18n::taskbar_lock_button(lang), ButtonColors::primary(pal))
+                            } else {
+                                (i18n::taskbar_move_button(lang), ButtonColors::neutral(pal))
+                            };
+                            if action_pill_button(
+                                ui,
+                                style,
+                                btn_label,
+                                btn_colors,
+                                Some(ui.available_width()),
+                            )
+                            .clicked()
+                            {
+                                self.client
+                                    .send(ClientMsg::SetTaskbarReposition(!taskbar_repositioning));
+                            }
+                            if taskbar_repositioning {
+                                ui.label(
+                                    RichText::new(i18n::taskbar_drag_hint(lang))
+                                        .size(11.0)
+                                        .color(pal.muted),
+                                );
                             }
                         }
-                    });
 
-                    if cfg.taskbar_position == TaskbarPosition::Custom {
-                        let mut pct = cfg.taskbar_custom_x.unwrap_or(0.5).clamp(0.0, 1.0) * 100.0;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().slider_width =
-                                (ui.available_width() - 52.0).max(120.0);
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut pct, 0.0..=100.0)
-                                        .fixed_decimals(0)
-                                        .suffix("%"),
-                                )
-                                .changed()
-                            {
-                                let ratio = (pct / 100.0).clamp(0.0, 1.0);
-                                self.client.update_config(|c| {
-                                    c.taskbar_position = TaskbarPosition::Custom;
-                                    c.taskbar_custom_x = Some(ratio);
-                                });
-                            }
-                        });
-                    }
+                        ui.add_space(2.0);
+                        LayoutStyle::draw_divider(ui, pal);
+                        ui.add_space(2.0);
 
-                    ui.label(
-                        RichText::new(i18n::taskbar_drag_hint(lang))
+                        let mut style_hdr = RichText::new(i18n::taskbar_style_label(lang))
                             .size(11.0)
-                            .color(pal.muted),
-                    );
+                            .strong()
+                            .color(pal.muted);
+                        if style.use_mono_labels {
+                            style_hdr = style_hdr.monospace();
+                        }
+                        ui.label(style_hdr);
+
+                        let style_rows = [
+                            [
+                                (TaskbarStyle::MicroBar, i18n::taskbar_style_bars(lang)),
+                                (TaskbarStyle::MiniRing, i18n::taskbar_style_rings(lang)),
+                            ],
+                            [
+                                (TaskbarStyle::Compact, i18n::taskbar_style_compact(lang)),
+                                (TaskbarStyle::Minimal, i18n::taskbar_style_minimal(lang)),
+                            ],
+                        ];
+                        for row in style_rows {
+                            ui.columns(2, |cols| {
+                                for (idx, (tb_style, label)) in row.into_iter().enumerate() {
+                                    let selected = cfg.taskbar_style == tb_style;
+                                    let colors = if selected {
+                                        ButtonColors::primary(pal)
+                                    } else {
+                                        ButtonColors::neutral(pal)
+                                    };
+                                    let w = cols[idx].available_width();
+                                    if action_pill_button(
+                                        &mut cols[idx],
+                                        style,
+                                        label,
+                                        colors,
+                                        Some(w),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.client.update_config(|c| c.taskbar_style = tb_style);
+                                    }
+                                }
+                            });
+                        }
+                    });
                 }
             }
 

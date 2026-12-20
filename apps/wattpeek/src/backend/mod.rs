@@ -41,6 +41,9 @@ pub struct DaemonBackend {
     manual_update_check: AtomicBool,
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     installing_update: AtomicBool,
+    taskbar_repositioning: AtomicBool,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    tray_icon_rect: Mutex<Option<[i32; 4]>>,
     hud_child: Mutex<Option<Child>>,
     ipc_port: Mutex<u16>,
     ipc_token: String,
@@ -117,6 +120,8 @@ impl DaemonBackend {
             update_status: RwLock::new(UpdateStatus::Idle),
             manual_update_check: AtomicBool::new(false),
             installing_update: AtomicBool::new(false),
+            taskbar_repositioning: AtomicBool::new(false),
+            tray_icon_rect: Mutex::new(None),
             hud_child: Mutex::new(None),
             ipc_port: Mutex::new(0),
             ipc_token: generate_ipc_token(),
@@ -153,7 +158,69 @@ impl DaemonBackend {
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_default(),
+            taskbar_repositioning: self.is_taskbar_repositioning(),
         }
+    }
+
+    pub fn is_taskbar_repositioning(&self) -> bool {
+        if !self.taskbar_repositioning.load(Ordering::Relaxed) {
+            return false;
+        }
+        let cfg = self.config_snapshot();
+        let valid = cfg.taskbar_widget
+            && cfg.taskbar_position == battmon_core::TaskbarPosition::Custom
+            && !cfg.mini_mode
+            && self.is_hud_open();
+        if !valid {
+            self.taskbar_repositioning.store(false, Ordering::Relaxed);
+        }
+        valid
+    }
+
+    pub fn set_taskbar_repositioning(&self, active: bool) {
+        let next = if active {
+            let cfg = self.config_snapshot();
+            cfg.taskbar_widget
+                && cfg.taskbar_position == battmon_core::TaskbarPosition::Custom
+                && !cfg.mini_mode
+                && self.is_hud_open()
+        } else {
+            false
+        };
+        let prev = self.taskbar_repositioning.swap(next, Ordering::Relaxed);
+        if prev != next {
+            self.tray_wake.notify_waiters();
+            let _ = self
+                .server_tx
+                .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+        }
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn set_tray_icon_rect(&self, rect: Option<[i32; 4]>) {
+        let changed = if let Ok(mut guard) = self.tray_icon_rect.lock() {
+            if *guard != rect {
+                *guard = rect;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if changed {
+            self.tray_wake.notify_waiters();
+        }
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn tray_icon_rect(&self) -> Option<[i32; 4]> {
+        self.tray_icon_rect.lock().ok().and_then(|g| *g)
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn wake_tray(&self) {
+        self.tray_wake.notify_waiters();
     }
 
     pub fn set_update_state(&self, info: Option<UpdateInfo>, status: UpdateStatus) {
@@ -231,6 +298,12 @@ impl DaemonBackend {
             .unwrap_or((false, false, false, false, true));
         if let Ok(mut guard) = self.config.write() {
             *guard = clean.clone();
+        }
+        if !clean.taskbar_widget
+            || clean.taskbar_position != battmon_core::TaskbarPosition::Custom
+            || clean.mini_mode
+        {
+            self.taskbar_repositioning.store(false, Ordering::Relaxed);
         }
         if check_updates_changed {
             if clean.check_updates {
@@ -373,6 +446,7 @@ impl DaemonBackend {
 
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn show_overlay(&self) {
+        self.taskbar_repositioning.store(false, Ordering::Relaxed);
         if !self.config_snapshot().mini_mode {
             self.update_config(|c| c.mini_mode = true);
         }
@@ -388,6 +462,7 @@ impl DaemonBackend {
     }
 
     pub fn hide_hud(&self) {
+        self.taskbar_repositioning.store(false, Ordering::Relaxed);
         let _ = self.server_tx.send(ServerMsg::CloseHud);
         if let Ok(mut guard) = self.hud_child.lock() {
             if let Some(mut child) = guard.take() {
@@ -685,6 +760,7 @@ impl DaemonBackend {
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_default(),
+            taskbar_repositioning: self.is_taskbar_repositioning(),
         };
         let _ = self
             .server_tx

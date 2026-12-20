@@ -130,11 +130,51 @@ pub fn taskbar_pos_custom(lang: UiLanguage) -> &'static str {
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_position_header(lang: UiLanguage) -> &'static str {
+    tr(lang, "POSITION", "РАСПОЛОЖЕНИЕ")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_style_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "APPEARANCE", "ОФОРМЛЕНИЕ")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_style_bars(lang: UiLanguage) -> &'static str {
+    tr(lang, "Bars", "Полоски")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_style_rings(lang: UiLanguage) -> &'static str {
+    tr(lang, "Rings", "Кольца")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_style_compact(lang: UiLanguage) -> &'static str {
+    tr(lang, "Compact", "Компакт")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_style_minimal(lang: UiLanguage) -> &'static str {
+    tr(lang, "Minimal", "Минимал")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_move_button(lang: UiLanguage) -> &'static str {
+    tr(lang, "Move on taskbar", "Переместить")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn taskbar_lock_button(lang: UiLanguage) -> &'static str {
+    tr(lang, "Lock position", "Зафиксировать")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn taskbar_drag_hint(lang: UiLanguage) -> &'static str {
     tr(
         lang,
-        "Tip: you can also drag the taskbar widget left/right directly.",
-        "Совет: виджет можно просто перетащить мышкой вдоль панели задач.",
+        "Drag the widget along the taskbar, then click Lock position.",
+        "Перетащите виджет вдоль панели задач, затем нажмите «Зафиксировать».",
     )
 }
 
