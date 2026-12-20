@@ -22,6 +22,8 @@ const FEATURE_DEVICE_NAME: u16 = 0x0005;
 const FEATURE_BATTERY_STATUS: u16 = 0x1000;
 const FEATURE_BATTERY_VOLTAGE: u16 = 0x1001;
 const FEATURE_UNIFIED_BATTERY: u16 = 0x1004;
+pub const FEATURE_ADC_MEASUREMENT: u16 = 0x1F20;
+pub const LOGITECH_G535_PID: u16 = 0x0AC4;
 
 /// Diagnostics-aware result of polling a single Logitech HID++ collection.
 #[derive(Debug, Default)]
@@ -119,12 +121,23 @@ pub fn parse_unified_battery_0x1004(buf: &[u8]) -> Option<(u8, ChargingState)> {
     if buf.len() < 7 || is_hidpp_error(buf) || buf[4] > 100 {
         return None;
     }
-    let soc = buf[4];
     let charging = match buf[6] {
         0 => ChargingState::Discharging,
-        1 | 2 => ChargingState::Charging,
+        1 | 2 | 4 => ChargingState::Charging,
         3 => ChargingState::Full,
         _ => ChargingState::Unknown,
+    };
+    let soc = if buf[4] != 0 {
+        buf[4]
+    } else {
+        match buf[5] {
+            8 => 90,
+            4 => 50,
+            2 => 20,
+            1 => 5,
+            _ if buf[6] == 3 => 100,
+            _ => return None,
+        }
     };
     Some((soc, charging))
 }
@@ -164,6 +177,43 @@ pub fn parse_battery_voltage_0x1001(buf: &[u8]) -> Option<(u8, u16, ChargingStat
     };
     let pct = estimate_lipo_percent_from_mv(mv);
     Some((pct, mv, charging))
+}
+
+/// Parsed reading from HID++ 2.0 feature `0x1F20` (ADC measurement, used by wireless headsets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdcMeasurementReading {
+    Online {
+        percent: u8,
+        voltage_mv: u16,
+        charging: ChargingState,
+    },
+    Sleeping,
+}
+
+/// Parses `x1F20 ADC Measurement::GetAdcMeasurement` response.
+pub fn parse_adc_measurement_0x1f20(buf: &[u8]) -> Option<AdcMeasurementReading> {
+    if buf.len() < 7 || is_hidpp_error(buf) {
+        return None;
+    }
+    let flags = buf[6];
+    if (flags & 0x01) == 0 {
+        return Some(AdcMeasurementReading::Sleeping);
+    }
+    let mv = u16::from_be_bytes([buf[4], buf[5]]);
+    if !(2000..=5000).contains(&mv) {
+        return None;
+    }
+    let charging = if (flags & 0x02) != 0 {
+        ChargingState::Charging
+    } else {
+        ChargingState::Discharging
+    };
+    let percent = estimate_lipo_percent_from_mv(mv);
+    Some(AdcMeasurementReading::Online {
+        percent,
+        voltage_mv: mv,
+        charging,
+    })
 }
 
 /// Parses HID++ 1.0 short `0x10` register `0x07` (Battery Status) -> `(percent, charging_state)`.
@@ -267,6 +317,35 @@ pub fn map_hidpp_device_type(dev_type: u8, name: &str) -> DeviceCategory {
     }
 }
 
+/// Returns true for Logitech webcams (`0x0800..=0x09FF`), which can lock up if probed with HID++.
+pub fn is_logitech_webcam(pid: u16) -> bool {
+    (0x0800..=0x09FF).contains(&pid)
+}
+
+/// Returns true for Logitech headsets that use dedicated non-HID++ protocols (G930, ASTRO A50 Gen 5).
+pub fn is_non_hidpp_logitech_pid(pid: u16) -> bool {
+    matches!(pid, 0x0A1F | 0x0B1C)
+}
+
+/// Returns true if this Logitech HID interface should be probed with HID++.
+pub fn is_hidpp_interface(pid: u16, usage_page: u16, usage: u16) -> bool {
+    if is_logitech_webcam(pid) || is_non_hidpp_logitech_pid(pid) {
+        return false;
+    }
+    if pid == LOGITECH_G535_PID && usage_page == 0x000C && (usage == 0x0001 || usage == 0) {
+        return true;
+    }
+    is_hidpp_collection(usage_page)
+}
+
+/// Returns true if this Logitech HID interface supports 20-byte `0x11` long HID++ 2.0 packets.
+pub fn supports_hidpp20_long_for_device(pid: u16, usage_page: u16, usage: u16) -> bool {
+    if pid == LOGITECH_G535_PID && usage_page == 0x000C {
+        return true;
+    }
+    supports_hidpp20_long(usage_page, usage)
+}
+
 /// Returns true if this HID collection allows 20-byte `0x11` long HID++ 2.0 packets.
 /// On Windows, `0xFF00` separates 7-byte short (`usage == 0x0001`) and 20-byte long (`usage == 0x0002`),
 /// whereas `0xFF43` (Bolt), `usage == 0`, and Linux `hidraw` accept `0x11`.
@@ -308,7 +387,7 @@ fn exchange_hidpp_packet(dev: &HidDevice, req: &[u8]) -> Option<[u8; 32]> {
         if report_id != HIDPP_REPORT_SHORT && report_id != HIDPP_REPORT_LONG {
             continue;
         }
-        if buf[1] != expected_idx {
+        if buf[1] != expected_idx && !(expected_idx == 0xFF && buf[1] == 0x00) {
             continue;
         }
 
@@ -504,8 +583,37 @@ fn query_hidpp20_slot(ctx: &SlotContext<'_>) -> SlotProbe {
                             };
                             (pct, Some(mv), chg)
                         }
+                        FeatureLookup::EmptySlot => return SlotProbe::EmptyOrUnsupported,
                         FeatureLookup::Sleeping => return SlotProbe::Sleeping,
-                        _ => return SlotProbe::EmptyOrUnsupported,
+                        FeatureLookup::ProtocolError => return SlotProbe::EmptyOrUnsupported,
+                        FeatureLookup::Unsupported => {
+                            match lookup_feature_idx(dev, device_idx, FEATURE_ADC_MEASUREMENT) {
+                                FeatureLookup::Index(idx) => {
+                                    let Some(resp) = exchange_hidpp_packet(
+                                        dev,
+                                        &build_feature_request(device_idx, idx, 0, [0, 0, 0]),
+                                    ) else {
+                                        return SlotProbe::Sleeping;
+                                    };
+                                    if hidpp_error_code(&resp).is_some_and(is_sleeping_error_code) {
+                                        return SlotProbe::Sleeping;
+                                    }
+                                    match parse_adc_measurement_0x1f20(&resp) {
+                                        Some(AdcMeasurementReading::Online {
+                                            percent,
+                                            voltage_mv,
+                                            charging,
+                                        }) => (percent, Some(voltage_mv), charging),
+                                        Some(AdcMeasurementReading::Sleeping) => {
+                                            return SlotProbe::Sleeping;
+                                        }
+                                        None => return SlotProbe::EmptyOrUnsupported,
+                                    }
+                                }
+                                FeatureLookup::Sleeping => return SlotProbe::Sleeping,
+                                _ => return SlotProbe::EmptyOrUnsupported,
+                            }
+                        }
                     }
                 }
             }
@@ -617,17 +725,18 @@ pub fn poll_logitech_device_with_diagnostics(
     now: u64,
 ) -> LogitechPollOutcome {
     let mut outcome = LogitechPollOutcome::default();
+    let pid = info.product_id();
     let usage_page = info.usage_page();
-    if !is_hidpp_collection(usage_page) {
+    let usage = info.usage();
+    if !is_hidpp_interface(pid, usage_page, usage) {
         return outcome;
     }
 
-    let allow_long = supports_hidpp20_long(usage_page, info.usage());
-    let allow_short = supports_hidpp10_short(usage_page, info.usage()) || allow_long;
+    let allow_long = supports_hidpp20_long_for_device(pid, usage_page, usage);
+    let allow_short = supports_hidpp10_short(usage_page, usage) || allow_long;
 
-    let fallback_name = crate::clean_product_name(info)
-        .unwrap_or_else(|| format!("Logitech Device ({:04x})", info.product_id()));
-    let pid = info.product_id();
+    let fallback_name =
+        crate::clean_product_name(info).unwrap_or_else(|| format!("Logitech Device ({pid:04x})"));
 
     let direct_id = format!("hidpp:{pid:04x}:ff");
     if !seen_device_ids.contains(&direct_id) {
@@ -698,10 +807,15 @@ pub fn poll_logitech_devices() -> Result<Vec<DeviceBattery>, ProviderError> {
 
     let mut infos: Vec<_> = api
         .device_list()
-        .filter(|i| i.vendor_id() == LOGITECH_VENDOR_ID && is_hidpp_collection(i.usage_page()))
+        .filter(|i| {
+            i.vendor_id() == LOGITECH_VENDOR_ID
+                && is_hidpp_interface(i.product_id(), i.usage_page(), i.usage())
+        })
         .collect();
     // Poll long HID++ 2.0 collections before short-only (usage == 0x0001) collections.
-    infos.sort_by_key(|i| !supports_hidpp20_long(i.usage_page(), i.usage()));
+    infos.sort_by_key(|i| {
+        !supports_hidpp20_long_for_device(i.product_id(), i.usage_page(), i.usage())
+    });
 
     let mut seen_paths = HashSet::new();
     let mut seen_ids = HashSet::new();
@@ -877,5 +991,137 @@ mod tests {
         if cfg!(not(target_os = "linux")) {
             assert!(!supports_hidpp20_long(0xFF00, 0x0001));
         }
+    }
+
+    #[test]
+    fn parses_unified_battery_0x1004_coarse_fallback_and_slow_recharge() {
+        let mut resp = [0u8; 20];
+        resp[0] = 0x11;
+
+        // Coarse bitmask fallback when buf[4] == 0
+        for (bits, expected_pct) in [(8, 90), (4, 50), (2, 20), (1, 5)] {
+            resp[4] = 0;
+            resp[5] = bits;
+            resp[6] = 0;
+            assert_eq!(
+                parse_unified_battery_0x1004(&resp),
+                Some((expected_pct, ChargingState::Discharging))
+            );
+        }
+
+        // Slow recharge (4) maps to Charging
+        resp[4] = 62;
+        resp[5] = 0;
+        resp[6] = 4;
+        assert_eq!(
+            parse_unified_battery_0x1004(&resp),
+            Some((62, ChargingState::Charging))
+        );
+
+        // buf[4] == 0, buf[5] == 0, Full (3) -> 100% Full
+        resp[4] = 0;
+        resp[5] = 0;
+        resp[6] = 3;
+        assert_eq!(
+            parse_unified_battery_0x1004(&resp),
+            Some((100, ChargingState::Full))
+        );
+
+        // buf[4] == 0, buf[5] == 0, Discharging -> None
+        resp[4] = 0;
+        resp[5] = 0;
+        resp[6] = 0;
+        assert_eq!(parse_unified_battery_0x1004(&resp), None);
+    }
+
+    #[test]
+    fn parses_adc_measurement_0x1f20_online_charging_and_sleeping() {
+        let mut resp = [0u8; 20];
+        resp[0] = 0x11;
+        resp[1] = 0xFF;
+        resp[2] = 0x05;
+        resp[3] = 0x0A;
+
+        // Online discharging at 3980 mV (75%)
+        let mv = 3980u16.to_be_bytes();
+        resp[4] = mv[0];
+        resp[5] = mv[1];
+        resp[6] = 0x01; // active, not charging
+        assert_eq!(
+            parse_adc_measurement_0x1f20(&resp),
+            Some(AdcMeasurementReading::Online {
+                percent: 75,
+                voltage_mv: 3980,
+                charging: ChargingState::Discharging,
+            })
+        );
+
+        // Online charging at 4080 mV (90%)
+        let mv_chg = 4080u16.to_be_bytes();
+        resp[4] = mv_chg[0];
+        resp[5] = mv_chg[1];
+        resp[6] = 0x03; // active + charging
+        assert_eq!(
+            parse_adc_measurement_0x1f20(&resp),
+            Some(AdcMeasurementReading::Online {
+                percent: 90,
+                voltage_mv: 4080,
+                charging: ChargingState::Charging,
+            })
+        );
+
+        // Sleeping (bit 0 clear), even with 0 mV
+        resp[4] = 0x00;
+        resp[5] = 0x00;
+        resp[6] = 0x00;
+        assert_eq!(
+            parse_adc_measurement_0x1f20(&resp),
+            Some(AdcMeasurementReading::Sleeping)
+        );
+
+        // Active with out-of-range voltage -> None
+        resp[4] = 0x01;
+        resp[5] = 0x00;
+        resp[6] = 0x01;
+        assert_eq!(parse_adc_measurement_0x1f20(&resp), None);
+
+        // HID++ error frame -> None
+        resp[2] = 0xFF;
+        resp[4] = mv[0];
+        resp[5] = mv[1];
+        resp[6] = 0x01;
+        assert_eq!(parse_adc_measurement_0x1f20(&resp), None);
+    }
+
+    #[test]
+    fn enforces_webcam_g535_and_non_hidpp_guards() {
+        // Webcams are always rejected
+        assert!(is_logitech_webcam(0x0800));
+        assert!(is_logitech_webcam(0x085E));
+        assert!(is_logitech_webcam(0x09FF));
+        assert!(!is_logitech_webcam(0x07FF));
+        assert!(!is_logitech_webcam(0x0A00));
+        assert!(!is_logitech_webcam(0xC539));
+        assert!(!is_hidpp_interface(0x085E, 0xFF00, 0x0002));
+        assert!(!is_hidpp_interface(0x085E, 0x0000, 0x0000));
+
+        // G930 (0x0A1F) and ASTRO A50 Gen 5 (0x0B1C) are excluded from HID++
+        assert!(is_non_hidpp_logitech_pid(0x0A1F));
+        assert!(is_non_hidpp_logitech_pid(0x0B1C));
+        assert!(!is_non_hidpp_logitech_pid(LOGITECH_G535_PID));
+        assert!(!is_hidpp_interface(0x0A1F, 0xFF00, 0x0001));
+        assert!(!is_hidpp_interface(0x0B1C, 0xFF00, 0x0002));
+        assert!(!is_hidpp_interface(0x0B1C, 0x0000, 0x0000));
+
+        // G535 matches consumer control 0x000C / 0x0001 (and usage 0) and allows long HID++ 2.0
+        assert!(is_hidpp_interface(LOGITECH_G535_PID, 0x000C, 0x0001));
+        assert!(is_hidpp_interface(LOGITECH_G535_PID, 0x000C, 0x0000));
+        assert!(!is_hidpp_interface(LOGITECH_G535_PID, 0x000C, 0x0002));
+        assert!(!is_hidpp_interface(0xC539, 0x000C, 0x0001));
+        assert!(supports_hidpp20_long_for_device(
+            LOGITECH_G535_PID,
+            0x000C,
+            0x0001
+        ));
     }
 }

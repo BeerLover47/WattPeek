@@ -1,6 +1,6 @@
 use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory};
 use hidapi::{DeviceInfo, HidDevice};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 const USAGE_PAGE_GENERIC_DEVICE: u16 = 0x0006;
 const USAGE_PAGE_POWER_DEVICE: u16 = 0x0084;
@@ -13,12 +13,14 @@ const USAGE_BATTERY_REL_SOC: u16 = 0x0066;
 const USAGE_BATTERY_REMAINING_CAP: u16 = 0x0068;
 
 const HID_MAIN_TAG_INPUT: u8 = 0x08;
+const HID_MAIN_TAG_OUTPUT: u8 = 0x09;
 const HID_MAIN_TAG_FEATURE: u8 = 0x0B;
 
 const MAX_STACK_DEPTH: usize = 32;
 const MAX_REPORT_COUNT: usize = 1024;
 const MAX_REPORT_SIZE_BITS: usize = 256;
 const MAX_REPORT_BITS: usize = 65_536;
+const MAX_SUMMARY_IDS_PER_DIR: usize = 8;
 
 /// Location of a battery percentage or charging bit inside a HID report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +37,40 @@ pub struct HidBatteryField {
 pub struct HidBatteryLayout {
     pub level: HidBatteryField,
     pub charging: Option<HidBatteryField>,
+}
+
+/// Report ID -> payload byte length maps parsed from a HID Report Descriptor.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportDescriptorInfo {
+    pub input_bytes: BTreeMap<u8, usize>,
+    pub output_bytes: BTreeMap<u8, usize>,
+    pub feature_bytes: BTreeMap<u8, usize>,
+}
+
+impl ReportDescriptorInfo {
+    pub fn max_input_bytes(&self) -> usize {
+        self.input_bytes.values().copied().max().unwrap_or(0)
+    }
+
+    pub fn max_output_bytes(&self) -> usize {
+        self.output_bytes.values().copied().max().unwrap_or(0)
+    }
+
+    pub fn max_feature_bytes(&self) -> usize {
+        self.feature_bytes.values().copied().max().unwrap_or(0)
+    }
+
+    pub fn has_input_id(&self, id: u8) -> bool {
+        self.input_bytes.get(&id).copied().unwrap_or(0) > 0
+    }
+
+    pub fn has_output_id(&self, id: u8) -> bool {
+        self.output_bytes.get(&id).copied().unwrap_or(0) > 0
+    }
+
+    pub fn has_feature_id(&self, id: u8) -> bool {
+        self.feature_bytes.get(&id).copied().unwrap_or(0) > 0
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -234,6 +270,165 @@ pub fn find_battery_feature_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
 /// Parses a standard USB HID Report Descriptor and finds an Input report exposing battery charge.
 pub fn find_battery_input_layout(desc: &[u8]) -> Option<HidBatteryLayout> {
     find_battery_layout(desc, HID_MAIN_TAG_INPUT)
+}
+
+fn bits_to_bytes_map(bits_map: BTreeMap<u8, usize>) -> BTreeMap<u8, usize> {
+    bits_map
+        .into_iter()
+        .filter(|(_, bits)| *bits > 0)
+        .map(|(id, bits)| (id, bits.div_ceil(8)))
+        .collect()
+}
+
+fn format_summary_dir(label: &str, map: &BTreeMap<u8, usize>) -> Option<String> {
+    let non_zero: Vec<(u8, usize)> = map
+        .iter()
+        .filter(|(_, &bytes)| bytes > 0)
+        .map(|(&id, &bytes)| (id, bytes))
+        .collect();
+    if non_zero.is_empty() {
+        return None;
+    }
+    let mut items: Vec<String> = non_zero
+        .iter()
+        .take(MAX_SUMMARY_IDS_PER_DIR)
+        .map(|&(id, bytes)| {
+            if id == 0 {
+                format!("0:{bytes}B")
+            } else {
+                format!("0x{id:02X}:{bytes}B")
+            }
+        })
+        .collect();
+    if non_zero.len() > MAX_SUMMARY_IDS_PER_DIR {
+        items.push("...".to_string());
+    }
+    Some(format!("{label}[{}]", items.join(", ")))
+}
+
+/// Parses Input, Output, and Feature report IDs and payload byte lengths from a HID Report Descriptor.
+pub fn parse_report_descriptor_info(desc: &[u8]) -> Option<ReportDescriptorInfo> {
+    let desc = &desc[..desc.len().min(4096)];
+    let mut stack: Vec<GlobalState> = Vec::new();
+    let mut global = GlobalState::default();
+    let mut in_bits: BTreeMap<u8, usize> = BTreeMap::new();
+    let mut out_bits: BTreeMap<u8, usize> = BTreeMap::new();
+    let mut feat_bits: BTreeMap<u8, usize> = BTreeMap::new();
+
+    let mut i = 0usize;
+    while i < desc.len() {
+        let prefix = desc[i];
+        i += 1;
+        if prefix == 0xFE {
+            if i + 1 >= desc.len() {
+                break;
+            }
+            let len = desc[i] as usize;
+            i = i.saturating_add(2 + len);
+            continue;
+        }
+
+        let size_code = prefix & 0x03;
+        let len = match size_code {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            _ => 4,
+        };
+        if i + len > desc.len() {
+            break;
+        }
+        let payload = &desc[i..i + len];
+        i += len;
+
+        let item_type = (prefix >> 2) & 0x03;
+        let tag = (prefix >> 4) & 0x0F;
+
+        match item_type {
+            // Main item
+            0 => {
+                let target = match tag {
+                    HID_MAIN_TAG_INPUT => Some(&mut in_bits),
+                    HID_MAIN_TAG_OUTPUT => Some(&mut out_bits),
+                    HID_MAIN_TAG_FEATURE => Some(&mut feat_bits),
+                    _ => None,
+                };
+                if let Some(map) = target {
+                    if global.report_size > MAX_REPORT_SIZE_BITS
+                        || global.report_count > MAX_REPORT_COUNT
+                    {
+                        return None;
+                    }
+                    let total_bits = global.report_size.checked_mul(global.report_count)?;
+                    let entry = map.entry(global.report_id).or_insert(0);
+                    let next_bits = entry.checked_add(total_bits)?;
+                    if next_bits > MAX_REPORT_BITS {
+                        return None;
+                    }
+                    *entry = next_bits;
+                }
+            }
+            // Global item
+            1 => match tag {
+                0x07 => global.report_size = read_unsigned(payload) as usize,
+                0x08 => global.report_id = read_unsigned(payload) as u8,
+                0x09 => global.report_count = read_unsigned(payload) as usize,
+                0x0A => {
+                    if stack.len() >= MAX_STACK_DEPTH {
+                        return None;
+                    }
+                    stack.push(global.clone());
+                }
+                0x0B => {
+                    if let Some(prev) = stack.pop() {
+                        global = prev;
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    let info = ReportDescriptorInfo {
+        input_bytes: bits_to_bytes_map(in_bits),
+        output_bytes: bits_to_bytes_map(out_bits),
+        feature_bytes: bits_to_bytes_map(feat_bits),
+    };
+    if info.input_bytes.is_empty() && info.output_bytes.is_empty() && info.feature_bytes.is_empty()
+    {
+        None
+    } else {
+        Some(info)
+    }
+}
+
+/// Reads and parses an open HID device's Report Descriptor into report ID -> byte length maps.
+pub fn inspect_device_reports(dev: &HidDevice) -> Option<ReportDescriptorInfo> {
+    let mut desc = [0u8; 4096];
+    let len = dev.get_report_descriptor(&mut desc).ok()?;
+    parse_report_descriptor_info(&desc[..len])
+}
+
+/// Summarizes Input, Output, and Feature report IDs and byte lengths from a HID Report Descriptor.
+pub fn summarize_report_descriptor(desc: &[u8]) -> Option<String> {
+    let info = parse_report_descriptor_info(desc)?;
+    let mut parts = Vec::new();
+    if let Some(s) = format_summary_dir("in", &info.input_bytes) {
+        parts.push(s);
+    }
+    if let Some(s) = format_summary_dir("out", &info.output_bytes) {
+        parts.push(s);
+    }
+    if let Some(s) = format_summary_dir("feat", &info.feature_bytes) {
+        parts.push(s);
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("reports: {}", parts.join(" ")))
+    }
 }
 
 /// Extracts an unsigned integer bit-field from a HID payload (excluding leading Report ID byte).
@@ -510,5 +705,101 @@ mod tests {
         ];
         assert!(find_battery_feature_layout(malicious_desc).is_none());
         assert_eq!(extract_bits(&[0xFF], usize::MAX - 2, 8), None);
+    }
+
+    #[test]
+    fn summarizes_multi_report_descriptor_with_report_ids() {
+        let desc: &[u8] = &[
+            // Report ID 0x01: Input 8 bytes (64 bits)
+            0x85, 0x01, // Report ID (1)
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x08, // Report Count (8)
+            0x81, 0x02, // Input
+            // Report ID 0x02: Input 16 bytes + Output 64 bytes
+            0x85, 0x02, // Report ID (2)
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x10, // Report Count (16)
+            0x81, 0x02, // Input
+            0x95, 0x40, // Report Count (64)
+            0x91, 0x02, // Output
+            // Report ID 0x05: Feature 9 bits -> 2 bytes
+            0x85, 0x05, // Report ID (5)
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x01, // Report Count (1)
+            0xB1, 0x02, // Feature
+            0x75, 0x01, // Report Size (1)
+            0x95, 0x01, // Report Count (1)
+            0xB1, 0x02, // Feature
+        ];
+
+        assert_eq!(
+            summarize_report_descriptor(desc).as_deref(),
+            Some("reports: in[0x01:8B, 0x02:16B] out[0x02:64B] feat[0x05:2B]")
+        );
+    }
+
+    #[test]
+    fn summarizes_descriptor_without_report_id() {
+        let desc: &[u8] = &[
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x08, // Report Count (8)
+            0x81, 0x02, // Input (8B)
+            0x95, 0x04, // Report Count (4)
+            0x91, 0x02, // Output (4B)
+        ];
+
+        assert_eq!(
+            summarize_report_descriptor(desc).as_deref(),
+            Some("reports: in[0:8B] out[0:4B]")
+        );
+    }
+
+    #[test]
+    fn summary_rejects_huge_report_count_and_deep_push_stack() {
+        let huge_count: &[u8] = &[
+            0x75, 0x08, // Report Size (8)
+            0x97, 0xFF, 0xFF, 0xFF, 0xFF, // Report Count (u32::MAX)
+            0x81, 0x02, // Input
+        ];
+        assert_eq!(summarize_report_descriptor(huge_count), None);
+
+        // 33 Push items (0xA4 = Global tag 0x0A, size 0) exceed MAX_STACK_DEPTH (32).
+        let deep_push = vec![0xA4u8; MAX_STACK_DEPTH + 1];
+        assert_eq!(summarize_report_descriptor(&deep_push), None);
+    }
+
+    #[test]
+    fn summary_returns_none_for_empty_and_truncated_descriptors() {
+        assert_eq!(summarize_report_descriptor(&[]), None);
+        assert_eq!(summarize_report_descriptor(&[0x75, 0x08, 0x95]), None);
+        assert_eq!(
+            summarize_report_descriptor(&[0x75, 0x08, 0x95, 0x01, 0x81]),
+            None
+        );
+        assert_eq!(summarize_report_descriptor(&[0xFE, 0x04]), None);
+    }
+
+    #[test]
+    fn parses_report_descriptor_info_lengths_and_ids() {
+        let desc: &[u8] = &[
+            0x85, 0x02, // Report ID (2)
+            0x75, 0x08, // Report Size (8)
+            0x95, 0x3F, // Report Count (63) -> 63B payload (+1 ID = 64B wire)
+            0x81, 0x02, // Input
+            0x91, 0x02, // Output
+            0x85, 0x07, // Report ID (7)
+            0x95, 0x40, // Report Count (64)
+            0xB1, 0x02, // Feature
+        ];
+        let info = parse_report_descriptor_info(desc).expect("should parse descriptor info");
+        assert_eq!(info.max_input_bytes(), 63);
+        assert_eq!(info.max_output_bytes(), 63);
+        assert_eq!(info.max_feature_bytes(), 64);
+        assert!(info.has_input_id(0x02));
+        assert!(info.has_output_id(0x02));
+        assert!(info.has_feature_id(0x07));
+        assert!(!info.has_input_id(0x07));
+        assert!(!info.has_feature_id(0x02));
+        assert_eq!(parse_report_descriptor_info(&[]), None);
     }
 }

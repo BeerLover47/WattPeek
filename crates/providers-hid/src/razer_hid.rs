@@ -288,6 +288,10 @@ pub fn poll_razer_with_status(dev: &HidDevice, info: &DeviceInfo, now: u64) -> V
         return VendorPollStatus::NotApplicable;
     }
 
+    if crate::razer_headset_hid::is_razer_headset_pid(info.product_id()) {
+        return VendorPollStatus::NotApplicable;
+    }
+
     if is_razer_barracuda_x_2021_interface(info.vendor_id(), info.product_id(), info.usage_page()) {
         return poll_barracuda_x_2021(dev, info, now);
     }
