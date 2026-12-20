@@ -40,7 +40,7 @@
 
 <br /><br />
 
-<p><strong>Compact Gaming Overlay (Click-Through, Windows)</strong></p>
+<p><strong>Compact Gaming Overlay (Windows)</strong></p>
 <img src="docs/preview-overlay.png" width="460" alt="WattPeek Gaming Overlay" />
 
 <br /><br />
