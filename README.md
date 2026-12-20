@@ -29,6 +29,9 @@
 
 </div>
 
+> [!TIP]
+> **Device missing or not showing up?** Open **Settings → Advanced → Diagnostics → Request device** — it copies your probe report and opens a pre-filled GitHub form.
+
 <div align="center">
 
 <p><strong>Taskbar widget (Windows)</strong></p>
@@ -71,8 +74,6 @@
 
 > [!NOTE]
 > **Gamepads**: Xbox controllers over XInput report coarse battery steps (~100 / 70 / 40 / 10%), and DualSense / DS4 report in 10% steps. Wired controllers without a battery do not display a percentage.
-
-Device missing? Open **Settings → Advanced → Diagnostics → Request device** — it copies your probe report and opens a pre-filled GitHub form.
 
 ## Installation
 
