@@ -54,12 +54,13 @@ fn init_logging(is_hud: bool) {
         && std::fs::metadata(&path)
             .map(|m| m.len() > 512 * 1024)
             .unwrap_or(false);
+    if truncate {
+        let _ = std::fs::write(&path, b"");
+    }
 
     let file = std::fs::OpenOptions::new()
         .create(true)
-        .write(true)
-        .truncate(truncate)
-        .append(!truncate)
+        .append(true)
         .open(&path)
         .ok();
 

@@ -5,108 +5,104 @@
   <a href="#wattpeek"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lang/ru-active-dark.svg"><img src="docs/lang/ru-active-light.svg" alt="Русский" height="28"></picture></a>
 </p>
 
-<img src="docs/logo-raiju.png" width="96" alt="Логотип WattPeek Raiju" />
+<img src="docs/logo-raiju.png" width="96" alt="Логотип WattPeek Raiju">
 
 <h1 id="wattpeek">WattPeek</h1>
 
 <p>Лёгкий кроссплатформенный монитор заряда беспроводных и USB-устройств — без тяжёлых G HUB, Synapse и SteelSeries GG.</p>
 
 <p>
-  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/v/release/BeerLover47/WattPeek?include_prereleases&style=flat-square&color=0d9488" alt="Последний релиз" /></a>
-  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/downloads/BeerLover47/WattPeek/total?style=flat-square&color=3b82f6" alt="Загрузки" /></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Ubuntu%20Linux-6366f1?style=flat-square" alt="Платформы" />
-  <img src="https://img.shields.io/badge/built%20with-Rust-f97316?style=flat-square" alt="Написано на Rust" />
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/BeerLover47/WattPeek?style=flat-square" alt="Лицензия" /></a>
+  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/v/release/BeerLover47/WattPeek?style=flat-square&color=0d9488" alt="Последний релиз"></a>
+  <a href="https://github.com/BeerLover47/WattPeek/releases"><img src="https://img.shields.io/github/downloads/BeerLover47/WattPeek/total?style=flat-square&color=3b82f6" alt="Загрузки"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-brightgreen.svg?style=flat-square" alt="Лицензия MIT"></a>
 </p>
 
 <p>
-  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe">⬇ Скачать установщик для Windows (<code>WattPeek-Setup.exe</code>)</a></strong>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe">Скачать для Windows (<code>WattPeek-Setup.exe</code>)</a></strong>
   &nbsp;·&nbsp;
   <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip">Портативка (<code>WattPeek.zip</code>)</a></strong>
   &nbsp;·&nbsp;
-  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">Ubuntu (<code>WattPeek.deb</code>)</a></strong>
+  <strong><a href="https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb">Ubuntu / Debian (<code>WattPeek.deb</code>)</a></strong>
   &nbsp;·&nbsp;
   <strong><a href="https://github.com/BeerLover47/WattPeek/releases">Все релизы</a></strong>
 </p>
 
 </div>
 
----
-
 <div align="center">
 
-<p><strong>Виджет батареи на панели задач (Windows)</strong></p>
-<img src="docs/preview-taskbar.png" alt="Виджет WattPeek на панели задач" />
+<p><strong>Виджет на панели задач (Windows)</strong></p>
+<img src="docs/preview-taskbar.png" alt="Виджет батареи WattPeek на панели задач Windows">
 
-<br /><br />
+<br><br>
 
-<p><strong>Компактный игровой оверлей (Windows)</strong></p>
-<img src="docs/preview-overlay.png" width="460" alt="Игровой оверлей WattPeek" />
+<p><strong>Игровой оверлей (Windows)</strong></p>
+<img src="docs/preview-overlay.png" width="460" alt="Игровой оверлей WattPeek">
 
-<br /><br />
+<br><br>
 
-<p><strong>Адаптивный HUD с кольцами заряда (Windows и Linux)</strong></p>
-<img src="docs/preview-hud.png" width="340" alt="HUD WattPeek" />
+<p><strong>Адаптивный HUD (Windows и Linux)</strong></p>
+<img src="docs/preview-hud.png" width="340" alt="Адаптивный HUD WattPeek">
 
 </div>
 
----
+## Что умеет
 
-## Возможности
+- **Виджет на панели задач и игровой оверлей (Windows)** — прозрачная полоска заряда на панели задач и компактный оверлей поверх игр с привязкой к углу или ручным перетаскиванием.
+- **Адаптивный HUD и темы** — изменяемый размер окна, настройка масштаба интерфейса, авто-тема «Как в системе» и 10 цветовых схем.
+- **График разряда за 24 часа и 7 дней** — клик по плитке открывает историю заряда с подробностями при наведении и прогнозом оставшегося времени работы; ПКМ скрывает устройство.
+- **Умный трей и уведомления** — логотип Райдзю краснеет при низком заряде любого активного устройства, отображаются спящие устройства, приходят уведомления о разряде и полной зарядке.
+- **Хоткей и обновления в 1 клик** — открытие и скрытие по `Ctrl+Shift+B` (настраивается на Windows) или `Esc`, плюс обновление на Windows в один клик прямо из Настроек.
 
-- **Виджет на панели задач и игровой оверлей (Windows)** — нативный прозрачный виджет у трея + компактная `30px` полоска поверх игр (пропускает клики) с выбором угла прямо из шапки (`↖ ↑ ↗` / `↙ ↓ ↘` / вручную).
-- **Адаптивный HUD** — ресайз окна за любой край или угол (`2` или `3` колонки), масштаб интерфейса (`100% / 110% / 125%`), авто-тема «Как в системе» и 10 цветовых тем прямо в Настройках.
-- **График разряда `24ч / 7д`** — клик по плитке открывает сохранённую на диске 7-дневную историю (`history.json`) с наведением (`% · сколько назад`) и честной скоростью разряда (`-%/ч · ≈ X ч`).
-- **Умный трей и уведомления** — логотип Райдзю в трее краснеет при низком заряде, тёмное/светлое меню трея под тему приложения, спящие устройства (`Last Seen`) и алерт при 100%.
-- **Хоткей и обновления в 1 клик** — запись горячей клавиши нажатием на Windows (`Ctrl+Shift+B`), `wattpeek --toggle` на Linux/Wayland, скрытие по `Esc` и авто-обновление с GitHub Releases.
-
-<details>
-<summary>Быстрый гайд — где что находится</summary>
-
-- **Шапка окна**: перетаскивается за любую точку сверху; кнопки слева направо: **Обновить**, **Мини-полоска** + выбор угла `▾` (Windows), **Настройки**, **Свернуть / закрыть**.
-- **Плитки устройств**: ЛКМ раскрывает/сворачивает график разряда `24ч / 7д` (наведите курсор на график для точного `%` и времени); ПКМ скрывает устройство.
-- **Настройки**: Язык (`EN / RU`), Масштаб, 10 цветовых тем, Запуск при входе, Уведомления и спящие устройства, Виджет на панели задач, Хоткей и обновления, а также **Расширенные** (Демо-режим, порог уведомлений, быстрый опрос, диагностика + **Запросить поддержку**).
-
-</details>
-
----
+> [!NOTE]
+> Игровой оверлей отображается в оконном режиме и режиме **без рамки (Borderless)**. В эксклюзивном полноэкранном режиме (**Exclusive Fullscreen**) Windows скрывает сторонние окна поверх игры.
 
 ## Поддерживаемые устройства
 
 | Протокол / Бренд | Примеры |
-|---|---|
-| **Bluetooth / BLE GATT** | AirPods, Bose, Sony WH/WF, Keychron, Surface Pen и стандартные BLE-устройства |
-| **Logitech HID++** | G Pro X Superlight 1/2, G305, MX Master, ресиверы Bolt / Lightspeed |
-| **Razer HID** | Viper, DeathAdder, Basilisk, Barracuda X (2.4GHz и USB) |
-| **SteelSeries HID** | Arctis Nova 5 / 7 / Pro, Classic Arctis |
-| **LAMZU Aurora и Compx** | LAMZU Maya X / Thorn / Atlantis (8K донгл), мыши и клавиатуры Compx 2.4G (AULA F75) |
-| **Rongyuan и SONiX 2.4G** | AJAZZ (AJ159 / AJ179 / AK820 / AK980), Attack Shark, Akko, MonsGeek, Type 84 Magnetic Pro, AULA F87/F108 |
-| **Corsair, HyperX и геймпады** | Corsair Void/Bragi, HyperX Cloud Flight/II/Alpha, Xbox (XInput/GIP), DualSense / DS4 |
+| --- | --- |
+| Bluetooth / BLE GATT | AirPods, Bose, Sony WH/WF, Keychron, Surface Pen и стандартные BLE-устройства |
+| Logitech HID++ | G Pro X Superlight 1/2, G305, MX Master, ресиверы Bolt и Lightspeed |
+| Razer HID | Viper, DeathAdder, Basilisk, Barracuda X (2.4 ГГц и USB) |
+| SteelSeries HID | Arctis Nova 5 / 7 / Pro, Classic Arctis |
+| LAMZU Aurora и CompX | LAMZU Maya X / Thorn / Atlantis (8K донгл), мыши и клавиатуры CompX 2.4G (AULA F75) |
+| Rongyuan и SONiX 2.4G | AJAZZ (AJ159 / AJ179 / AK820 / AK980), Attack Shark, Akko, MonsGeek, Type 84 Magnetic Pro, AULA F87/F108 |
+| Corsair, HyperX и геймпады | Corsair Void / Bragi, HyperX Cloud Flight / II / Alpha, Xbox (XInput / GIP), DualSense / DS4 |
 
-Не нашлось устройство? Откройте **Настройки → Расширенные → Диагностика → Запросить поддержку** — отчёт скопируется в буфер и откроется готовая форма на GitHub.
+> [!NOTE]
+> **Геймпады**: Xbox по XInput отдаёт заряд грубыми шагами (~100 / 70 / 40 / 10%), а DualSense / DS4 — шагами по 10%. Проводные геймпады без аккумулятора процент заряда не показывают.
 
----
+Не нашлось устройство? Откройте **Настройки → Расширенные → Диагностика → Запросить поддержку** — отчёт скопируется в буфер и откроется предзаполненная форма на GitHub.
 
 ## Установка
 
-- **Windows (Установщик)**: Скачайте и запустите [`WattPeek-Setup.exe`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe) — ставится в `%LocalAppData%\Programs\WattPeek` без прав админа, с ярлыком в Пуске и нормальным удалением.
-- **Windows (Портативка)**: Скачайте [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), распакуйте и запустите `WattPeek.exe`.
-- **Ubuntu / Debian**: Скачайте [`WattPeek.deb`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) и выполните:
+- **Windows (Установщик)**: скачайте и запустите [`WattPeek-Setup.exe`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe) — ставится для вашего пользователя без прав админа, добавляет ярлык в Пуске и чисто удаляется.
+- **Windows (Портативка)**: скачайте [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), распакуйте и запустите `WattPeek.exe`.
+- **Ubuntu / Debian**: скачайте [`WattPeek.deb`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) и установите (внутри уже есть ярлык, иконки и права для USB-донглов):
   ```bash
   sudo apt install ./WattPeek.deb
   ```
 
 <details>
-<summary>Сборка из исходников</summary>
+<summary>Портативная версия для Linux, флаги CLI и сборка из исходников</summary>
+
+**Портативный архив Linux** ([`WattPeek-linux-x64.tar.gz`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-linux-x64.tar.gz)): распакуйте и запустите `./start.sh`. Если USB-донглам нужны права доступа к `/dev/hidraw*` без root, установите [60-wattpeek-hid.rules](linux/60-wattpeek-hid.rules):
+
+```bash
+sudo cp 60-wattpeek-hid.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+**Флаги CLI**: `--tray` (запуск в трей), `--toggle` (показать/скрыть HUD запущенного демона — удобно для хоткеев в Linux / Wayland), `--diag` (вывести JSON-диагностику), `--test-notify` (тестовое уведомление).
+
+**Сборка и тесты из исходников** (Rust edition 2021):
 
 ```bash
 git clone https://github.com/BeerLover47/WattPeek.git
 cd WattPeek
 cargo build --release -p wattpeek
+cargo test --workspace
 ```
 
 </details>
-
----
 
 [История изменений (RU)](CHANGELOG.ru.md) · [Changelog (EN)](CHANGELOG.md) · [Конфиденциальность](PRIVACY.md) · [Лицензия MIT](LICENSE)

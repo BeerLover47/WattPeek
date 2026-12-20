@@ -3,7 +3,7 @@
 ; so 1-click in-app updates keep working cleanly.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.1.1"
 #endif
 
 #define MyAppName "WattPeek"
@@ -75,14 +75,23 @@ begin
   Sleep(250);
 end;
 
-function InitializeSetup(): Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopRunningWattPeek();
-  Result := True;
+  Result := '';
 end;
 
 function InitializeUninstall(): Boolean;
 begin
   StopRunningWattPeek();
   Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'WattPeek');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\AppUserModelId\WattPeek.App');
+  end;
 end;

@@ -21,20 +21,42 @@ extern "system" {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn apply_win32_window_mode(topmost: bool, click_through: bool, focus: bool, alpha: u8) {
+pub(super) fn extract_win32_hwnd(cc: &eframe::CreationContext<'_>) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle() {
+        Ok(handle) => match handle.as_raw() {
+            RawWindowHandle::Win32(win32) => win32.hwnd.get(),
+            _ => 0,
+        },
+        Err(_) => 0,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(super) fn extract_win32_hwnd(_cc: &eframe::CreationContext<'_>) -> isize {
+    0
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn apply_win32_window_mode(
+    hwnd_raw: isize,
+    topmost: bool,
+    click_through: bool,
+    focus: bool,
+    alpha: u8,
+) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetWindowLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
-        LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-        SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        GetWindowLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
+        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
-    let title: Vec<u16> = "WattPeek\0".encode_utf16().collect();
+    let hwnd = hwnd_raw as *mut std::ffi::c_void;
+    if hwnd.is_null() {
+        return;
+    }
     unsafe {
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        if hwnd.is_null() {
-            return;
-        }
         let corner_pref: u32 = 2; // DWMWCP_ROUND
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -100,6 +122,7 @@ pub(super) fn apply_win32_window_mode(topmost: bool, click_through: bool, focus:
 
 #[cfg(not(target_os = "windows"))]
 pub(super) fn apply_win32_window_mode(
+    _hwnd_raw: isize,
     _topmost: bool,
     _click_through: bool,
     _focus: bool,
@@ -191,9 +214,9 @@ impl WattPeekApp {
             self.last_applied_preset = Some(cfg.mini_position);
         }
         if repositioning {
-            apply_win32_window_mode(true, false, true, 235);
+            apply_win32_window_mode(self.hud_hwnd, true, false, true, 235);
         } else {
-            apply_win32_window_mode(true, false, false, 172);
+            apply_win32_window_mode(self.hud_hwnd, true, false, false, 172);
         }
         ctx.request_repaint();
         self.client.update_config(|c| c.mini_mode = true);
@@ -260,7 +283,7 @@ impl WattPeekApp {
         };
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(safe_pos));
         Self::apply_hud_window_size(ctx, Some([hud_w, hud_h]));
-        apply_win32_window_mode(false, false, true, 255);
+        apply_win32_window_mode(self.hud_hwnd, false, false, true, 255);
         ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
@@ -378,7 +401,7 @@ impl WattPeekApp {
             self.pending_passthrough_frames -= 1;
             if self.pending_passthrough_frames == 0 && !self.mini_repositioning {
                 ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(true));
-                apply_win32_window_mode(true, true, false, 172);
+                apply_win32_window_mode(self.hud_hwnd, true, true, false, 172);
                 self.last_topmost_refresh = ctx.input(|i| i.time);
             } else {
                 ctx.request_repaint();
@@ -386,7 +409,7 @@ impl WattPeekApp {
         } else if !self.mini_repositioning {
             let now = ctx.input(|i| i.time);
             if now - self.last_topmost_refresh >= 1.0 {
-                apply_win32_window_mode(true, true, false, 172);
+                apply_win32_window_mode(self.hud_hwnd, true, true, false, 172);
                 self.last_topmost_refresh = now;
             }
             ctx.request_repaint_after(std::time::Duration::from_secs(1));

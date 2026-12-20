@@ -47,6 +47,8 @@ pub struct WattPeekApp {
     pending_hud_resize: bool,
     /// Ensures native Win11 rounded corners + DWM border are applied on initial HUD launch.
     initial_win32_applied: bool,
+    /// Native Win32 HWND captured from `eframe::CreationContext` (0 on non-Windows).
+    hud_hwnd: isize,
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +145,7 @@ impl WattPeekApp {
             resize_track: None,
             pending_hud_resize: false,
             initial_win32_applied: false,
+            hud_hwnd: overlay::extract_win32_hwnd(cc),
         }
     }
 
@@ -284,7 +287,7 @@ impl eframe::App for WattPeekApp {
             if self.mini_mode {
                 self.exit_mini_mode(ctx);
             } else {
-                apply_win32_window_mode(false, false, true, 255);
+                apply_win32_window_mode(self.hud_hwnd, false, false, true, 255);
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
             }
         }
@@ -351,7 +354,7 @@ impl eframe::App for WattPeekApp {
 
         if !self.initial_win32_applied {
             self.initial_win32_applied = true;
-            apply_win32_window_mode(false, false, true, 255);
+            apply_win32_window_mode(self.hud_hwnd, false, false, true, 255);
         }
 
         self.handle_frameless_resize(ctx);

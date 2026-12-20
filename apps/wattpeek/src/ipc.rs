@@ -49,6 +49,7 @@ pub struct SnapshotDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload")]
 pub enum ClientMsg {
+    Auth(String),
     Subscribe,
     ShowHud,
     ToggleHud,
@@ -64,6 +65,7 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload")]
 pub enum ServerMsg {
+    AuthOk,
     Snapshot(Box<SnapshotDto>),
     CloseHud,
     FocusHud,
@@ -77,6 +79,121 @@ pub fn daemon_port_file() -> PathBuf {
         .join("daemon.port")
 }
 
+/// Generates a 128-bit cryptographically random hex token using the OS CSPRNG.
+pub fn generate_ipc_token() -> String {
+    let mut bytes = [0u8; 16];
+    fill_os_random(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Constant-time byte slice comparison to avoid leaking secrets via timing.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+#[cfg(target_os = "windows")]
+fn fill_os_random(buf: &mut [u8]) {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut std::ffi::c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status != 0 {
+        fallback_entropy(buf);
+    }
+}
+
+#[cfg(unix)]
+fn fill_os_random(buf: &mut [u8]) {
+    use std::io::Read;
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        if f.read_exact(buf).is_ok() {
+            return;
+        }
+    }
+    fallback_entropy(buf);
+}
+
+#[cfg(not(any(target_os = "windows", unix)))]
+fn fill_os_random(buf: &mut [u8]) {
+    fallback_entropy(buf);
+}
+
+fn fallback_entropy(buf: &mut [u8]) {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let mut i = 0;
+    while i < buf.len() {
+        let mut h = RandomState::new().build_hasher();
+        h.write_usize(i);
+        h.write_u32(std::process::id());
+        let val = h.finish().to_le_bytes();
+        let take = (buf.len() - i).min(val.len());
+        buf[i..i + take].copy_from_slice(&val[..take]);
+        i += take;
+    }
+}
+
+pub fn write_daemon_endpoint(port: u16, token: &str) -> std::io::Result<()> {
+    let path = daemon_port_file();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let payload = format!("{port}:{token}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)?;
+        f.write_all(payload.as_bytes())?;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, payload)?;
+    }
+    Ok(())
+}
+
+pub fn parse_daemon_endpoint(raw: &str) -> Option<(u16, String)> {
+    let (port_str, token_str) = raw.trim().split_once(':')?;
+    let port = port_str.trim().parse::<u16>().ok()?;
+    let token = token_str.trim();
+    if port == 0 || token.len() < 16 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((port, token.to_string()))
+}
+
+pub fn read_daemon_endpoint() -> Option<(u16, String)> {
+    let raw = std::fs::read_to_string(daemon_port_file()).ok()?;
+    parse_daemon_endpoint(&raw)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WakeAction {
     None,
@@ -84,13 +201,19 @@ pub enum WakeAction {
     Toggle,
 }
 
-/// If an existing WattPeek daemon is already alive, performs the requested wake action and returns `true`.
-pub fn try_wake_existing_daemon_with(action: WakeAction) -> bool {
-    let path = daemon_port_file();
-    let Ok(raw) = std::fs::read_to_string(&path) else {
+fn send_json_line(stream: &mut TcpStream, msg: &ClientMsg) -> bool {
+    let Ok(line) = serde_json::to_string(msg) else {
         return false;
     };
-    let Ok(port) = raw.trim().parse::<u16>() else {
+    stream.write_all(line.as_bytes()).is_ok()
+        && stream.write_all(b"\n").is_ok()
+        && stream.flush().is_ok()
+}
+
+/// If an existing WattPeek daemon is already alive, authenticates with its IPC token,
+/// performs the requested wake action, and returns `true`.
+pub fn try_wake_existing_daemon_with(action: WakeAction) -> bool {
+    let Some((port, token)) = read_daemon_endpoint() else {
         return false;
     };
     let Ok(mut stream) = TcpStream::connect_timeout(
@@ -99,17 +222,38 @@ pub fn try_wake_existing_daemon_with(action: WakeAction) -> bool {
     ) else {
         return false;
     };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+
+    if !send_json_line(&mut stream, &ClientMsg::Auth(token)) {
+        return false;
+    }
+
+    // Confirm the listener is actually our authenticated WattPeek daemon (protects against
+    // stale daemon.port files whose ephemeral port was later reused by another app).
+    let Ok(read_stream) = stream.try_clone() else {
+        return false;
+    };
+    let mut reader = BufReader::new(read_stream);
+    let mut ack = String::new();
+    let Ok(n) = reader.read_line(&mut ack) else {
+        return false;
+    };
+    if n == 0
+        || !matches!(
+            serde_json::from_str::<ServerMsg>(&ack),
+            Ok(ServerMsg::AuthOk)
+        )
+    {
+        return false;
+    }
+
     let msg = match action {
         WakeAction::None => return true,
         WakeAction::Show => ClientMsg::ShowHud,
         WakeAction::Toggle => ClientMsg::ToggleHud,
     };
-    let Ok(line) = serde_json::to_string(&msg) else {
-        return false;
-    };
-    stream.write_all(line.as_bytes()).is_ok()
-        && stream.write_all(b"\n").is_ok()
-        && stream.flush().is_ok()
+    send_json_line(&mut stream, &msg)
 }
 
 /// Lightweight client used by the `--hud <port>` UI subprocess.
@@ -124,6 +268,19 @@ pub struct HudClient {
 
 impl HudClient {
     pub fn connect(port: u16) -> std::io::Result<Arc<Self>> {
+        let Some((ep_port, token)) = read_daemon_endpoint() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Missing WattPeek IPC auth token",
+            ));
+        };
+        if ep_port != port {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "IPC port mismatch",
+            ));
+        }
+
         let stream = TcpStream::connect(("127.0.0.1", port))?;
         let reader_stream = stream.try_clone()?;
 
@@ -152,6 +309,7 @@ impl HudClient {
                     continue;
                 };
                 match msg {
+                    ServerMsg::AuthOk => {}
                     ServerMsg::Snapshot(dto) => {
                         if let Ok(mut guard) = c_reader.snapshot.write() {
                             *guard = *dto;
@@ -193,6 +351,7 @@ impl HudClient {
             std::process::exit(0);
         });
 
+        client.send(ClientMsg::Auth(token));
         client.send(ClientMsg::Subscribe);
         Ok(client)
     }
@@ -352,5 +511,24 @@ mod tests {
         let decoded: ClientMsg =
             serde_json::from_str(&json).expect("ClientMsg::ToggleHud should deserialize");
         assert!(matches!(decoded, ClientMsg::ToggleHud));
+    }
+
+    #[test]
+    fn ipc_token_and_endpoint_parsing_validate_strictly() {
+        let tok = generate_ipc_token();
+        assert_eq!(tok.len(), 32);
+        assert!(tok.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(constant_time_eq(tok.as_bytes(), tok.as_bytes()));
+        assert!(!constant_time_eq(b"abcd", b"abce"));
+        assert!(!constant_time_eq(b"abcd", b"abc"));
+
+        assert_eq!(
+            parse_daemon_endpoint(&format!("51234:{tok}\n")),
+            Some((51234, tok))
+        );
+        assert_eq!(parse_daemon_endpoint("51234"), None);
+        assert_eq!(parse_daemon_endpoint("0:0123456789abcdef"), None);
+        assert_eq!(parse_daemon_endpoint("51234:short"), None);
+        assert_eq!(parse_daemon_endpoint("51234:not-a-hex-token-1234"), None);
     }
 }

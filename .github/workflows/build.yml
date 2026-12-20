@@ -48,8 +48,8 @@ jobs:
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
           if (-not (Test-Path $iscc)) {
-            choco install innosetup --no-progress -y
-            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            Write-Error "Inno Setup 6 (ISCC.exe) was not found on the runner."
+            exit 1
           }
           & $iscc "/DMyAppVersion=$version" packaging\windows\wattpeek.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -111,6 +111,16 @@ jobs:
           gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
           EOF
           chmod 0755 "$DEB_ROOT/DEBIAN/postinst"
+
+          cat > "$DEB_ROOT/DEBIAN/postrm" <<'EOF'
+          #!/bin/sh
+          set -e
+          udevadm control --reload-rules >/dev/null 2>&1 || true
+          udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || true
+          update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+          gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+          EOF
+          chmod 0755 "$DEB_ROOT/DEBIAN/postrm"
 
           dpkg-deb --build --root-owner-group "$DEB_ROOT" "dist/WattPeek.deb"
           rm -rf "$DEB_ROOT"
@@ -227,6 +237,16 @@ jobs:
                 "${GITHUB_REPOSITORY}" "${PREV_TAG}" "${CURR_REF}"
             fi
           } > release_notes.md
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd artifacts
+            sha256sum WattPeek-Setup.exe WattPeek.zip WattPeek.deb WattPeek-linux-x64.tar.gz > SHA256SUMS.txt
+          )
+          cat artifacts/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

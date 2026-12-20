@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.1.1] - 2026-12-20
+
+### Security
+- Added a per-session random auth token, 2-second handshake, line-size cap, and concurrent client limit to local IPC so browser tabs or other local processes can't control WattPeek over localhost.
+- Windows 1-click updater now verifies `WattPeek.zip` against `SHA256SUMS.txt` from the release before extracting, uses a unique temp folder with Zip Slip / symlink checks, and drops the `cmd /C start` fallback.
+
+### Fixed
+- Replaced Win32 window-title lookup with the exact native `HWND` from `eframe` — fixes title collisions with other windows and prevents a startup freeze on NVIDIA / `wgpu` helper threads.
+- Cancelling the Windows installer no longer closes a running WattPeek instance, and uninstalling now cleans up both `Run\WattPeek` and notification AUMID registry entries.
+- In-app 1-click updates on Windows now keep the installed `DisplayVersion` registry key in sync for Windows Apps and Winget, and wait cleanly for the HUD process to exit before replacing `WattPeek.exe`.
+- "Request device" button now opens the structured `device_request.yml` GitHub form with OS and diagnostics pre-filled.
+- Added 22 missing Rongyuan / SONiX 2.4G vendor IDs to Linux udev rules (`60-wattpeek-hid.rules`), added `.deb` `postrm` cleanup, improved Linux Auto theme detection, and fixed `wattpeek.log` lines overwriting each other on rotation.
+- Silenced a Linux `clippy` dead-code warning on `installing_update` and refreshed "What's New" notes when switching UI language.
+
+### Changed
+- Cleaned up `README.md` / `README.ru.md` with clear notes on exclusive-fullscreen overlays and gamepad battery steps, and removed the dynamic `choco install innosetup` fallback from CI (adding `SHA256SUMS.txt` to every release).
+
 ## [v1.1.0] - 2026-12-19
 
 ### Added
@@ -162,7 +179,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - HUD with 5 layouts, 10 color themes, system tray integration, background daemon, and `--tray` / `--diag` CLI flags.
 - Top-level launchers (`windows/WattPeek.bat`, `linux/start.sh`) and GitHub Actions release packaging (`.exe`, `.deb`, `.tar.gz`).
 
-[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/BeerLover47/WattPeek/compare/v1.1.1...HEAD
+[v1.1.1]: https://github.com/BeerLover47/WattPeek/compare/v1.1.0...v1.1.1
+[v1.1.0]: https://github.com/BeerLover47/WattPeek/compare/v1.0.2...v1.1.0
+[v1.0.2]: https://github.com/BeerLover47/WattPeek/compare/v1.0.1...v1.0.2
+[v1.0.1]: https://github.com/BeerLover47/WattPeek/compare/v1.0.0...v1.0.1
+[v1.0.0]: https://github.com/BeerLover47/WattPeek/compare/v0.2.1...v1.0.0
 [v0.2.1]: https://github.com/BeerLover47/WattPeek/compare/v0.2.0...v0.2.1
 [v0.2.0]: https://github.com/BeerLover47/WattPeek/compare/v0.1.9...v0.2.0
 [v0.1.9]: https://github.com/BeerLover47/WattPeek/compare/v0.1.8-beta...v0.1.9

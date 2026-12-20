@@ -4,7 +4,10 @@ use battmon_core::UiTheme;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "windows")]
 const SYSTEM_THEME_CACHE_TTL: Duration = Duration::from_secs(2);
+#[cfg(not(target_os = "windows"))]
+const SYSTEM_THEME_CACHE_TTL: Duration = Duration::from_secs(10);
 
 /// Resolves `UiTheme::System` into a concrete light or dark theme (`Light` or `Graphite`).
 pub fn resolve_theme(theme: UiTheme) -> UiTheme {
@@ -79,7 +82,26 @@ fn detect_system_light_uncached() -> bool {
             if s.contains("prefer-dark") {
                 return false;
             }
-            if s.contains("prefer-light") || s.contains("default") {
+            if s.contains("prefer-light") {
+                return true;
+            }
+            if s.contains("default") {
+                if let Ok(theme_out) = std::process::Command::new("gsettings")
+                    .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+                    .output()
+                {
+                    if theme_out.status.success() {
+                        let t = String::from_utf8_lossy(&theme_out.stdout).to_ascii_lowercase();
+                        if t.contains("dark") {
+                            return false;
+                        }
+                    }
+                }
+                if let Ok(gtk_theme) = std::env::var("GTK_THEME") {
+                    if gtk_theme.to_ascii_lowercase().contains("dark") {
+                        return false;
+                    }
+                }
                 return true;
             }
         }

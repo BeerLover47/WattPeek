@@ -156,7 +156,9 @@ mod platform {
 
         let exe = std::env::current_exe()
             .map_err(|e| format!("Не удалось определить путь к приложению: {e}"))?;
-        let cmd = format!("\"{}\" --tray", exe.display());
+        let exe_str = exe.to_string_lossy();
+        let clean_exe = exe_str.strip_prefix(r"\\?\").unwrap_or(&exe_str);
+        let cmd = format!("\"{clean_exe}\" --tray");
         let wide = to_wide_nul(&cmd);
         let bytes: Vec<u8> = wide.iter().flat_map(|w| w.to_le_bytes()).collect();
         let set = unsafe {

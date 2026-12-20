@@ -51,8 +51,8 @@ mod windows_aumid {
             return None;
         }
         let path = dir.join("icon.png");
-        let needs_write = std::fs::metadata(&path)
-            .map(|m| m.len() != ICON_PNG.len() as u64)
+        let needs_write = std::fs::read(&path)
+            .map(|bytes| bytes != ICON_PNG)
             .unwrap_or(true);
         if needs_write {
             if let Err(err) = std::fs::write(&path, ICON_PNG) {

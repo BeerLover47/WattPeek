@@ -77,10 +77,13 @@ fn format_hotkey_display(hotkey: &str) -> String {
         .join(" + ")
 }
 
+const MAX_ISSUE_URL_LEN: usize = 2000;
+
 fn format_diagnostic_report(diag: &DiagnosticSnapshot) -> String {
     let mut lines = Vec::new();
     lines.push(format!(
-        "WattPeek Diagnostics (os={})",
+        "WattPeek v{} Diagnostics (os={})",
+        env!("CARGO_PKG_VERSION"),
         std::env::consts::OS
     ));
     for p in &diag.providers {
@@ -108,6 +111,127 @@ fn format_diagnostic_report(diag: &DiagnosticSnapshot) -> String {
         ));
     }
     lines.join("\n")
+}
+
+fn encode_query_component(s: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn detect_issue_os_option() -> Option<&'static str> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
+    };
+
+    let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "CurrentBuildNumber\0".encode_utf16().collect();
+    let mut hkey: HKEY = null_mut();
+    let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if rc != 0 || hkey.is_null() {
+        return Some("Windows 10");
+    }
+
+    let mut reg_type = 0u32;
+    let mut buf = [0u16; 32];
+    let mut cb_data = std::mem::size_of_val(&buf) as u32;
+    let q = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_name.as_ptr(),
+            null_mut(),
+            &mut reg_type,
+            buf.as_mut_ptr().cast::<u8>(),
+            &mut cb_data,
+        )
+    };
+    unsafe {
+        RegCloseKey(hkey);
+    }
+
+    if q == 0 && reg_type == REG_SZ && cb_data >= 2 {
+        let len = (cb_data as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..len]);
+        let build = s.trim_end_matches('\0').trim().parse::<u32>().unwrap_or(0);
+        if build >= 22000 {
+            return Some("Windows 11");
+        }
+    }
+    Some("Windows 10")
+}
+
+#[cfg(target_os = "linux")]
+fn detect_issue_os_option() -> Option<&'static str> {
+    let lower = std::fs::read_to_string("/etc/os-release")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if lower.contains("ubuntu") || lower.contains("debian") {
+        Some("Ubuntu / Debian Linux")
+    } else {
+        Some("Other Linux")
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn detect_issue_os_option() -> Option<&'static str> {
+    None
+}
+
+fn build_device_request_url(report: &str, os_option: Option<&str>) -> String {
+    let mut url = String::from(
+        "https://github.com/BeerLover47/WattPeek/issues/new?template=device_request.yml",
+    );
+    if let Some(os) = os_option {
+        url.push_str("&os=");
+        url.push_str(&encode_query_component(os));
+    }
+    url.push_str("&diagnostics=");
+
+    let encoded_full = encode_query_component(report);
+    if url.len() + encoded_full.len() <= MAX_ISSUE_URL_LEN {
+        url.push_str(&encoded_full);
+        return url;
+    }
+
+    let suffix = encode_query_component(
+        "\n... (truncated — full report copied to clipboard, press Ctrl+V to replace)",
+    );
+    let mut added_any = false;
+    for line in report.lines() {
+        let sep = if added_any { "%0A" } else { "" };
+        let encoded_line = encode_query_component(line);
+        if url.len() + sep.len() + encoded_line.len() + suffix.len() > MAX_ISSUE_URL_LEN {
+            break;
+        }
+        url.push_str(sep);
+        url.push_str(&encoded_line);
+        added_any = true;
+    }
+
+    if added_any {
+        url.push_str(&suffix);
+    } else {
+        let trimmed = suffix.strip_prefix("%0A").unwrap_or(&suffix);
+        if url.len() + trimmed.len() <= MAX_ISSUE_URL_LEN {
+            url.push_str(trimmed);
+        }
+    }
+    url
 }
 
 impl WattPeekApp {
@@ -825,11 +949,10 @@ impl WattPeekApp {
             .on_hover_text(i18n::diag_request_device_tooltip(lang))
             .clicked()
             {
-                ui.ctx().copy_text(format_diagnostic_report(diag));
+                let report = format_diagnostic_report(diag);
+                ui.ctx().copy_text(report.clone());
                 self.diag_copied_until = Some(now + 3.0);
-                open_url(
-                    "https://github.com/BeerLover47/WattPeek/issues/new?title=Device+support+request&body=Device+model%3A+%0AOS%3A+%0A%0APaste+copied+WattPeek+diagnostics+below+%28Ctrl%2BV%29%3A%0A%60%60%60%0A%0A%60%60%60",
-                );
+                open_url(&build_device_request_url(&report, detect_issue_os_option()));
             }
 
             let btn_text = if copied {
@@ -922,5 +1045,58 @@ impl WattPeekApp {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_device_request_url, encode_query_component, format_diagnostic_report,
+        MAX_ISSUE_URL_LEN,
+    };
+    use battmon_core::DiagnosticSnapshot;
+
+    #[test]
+    fn encode_query_component_encodes_spaces_newlines_and_utf8() {
+        assert_eq!(encode_query_component("Windows 11"), "Windows+11");
+        assert_eq!(
+            encode_query_component("a=1&b=2\nline2"),
+            "a%3D1%26b%3D2%0Aline2"
+        );
+        let ru = encode_query_component("Отчёт");
+        assert!(!ru.chars().any(|c| c.is_whitespace() || c.is_control()));
+        assert!(ru.starts_with('%'));
+    }
+
+    #[test]
+    fn build_device_request_url_prefills_template_os_and_diagnostics() {
+        let report = format_diagnostic_report(&DiagnosticSnapshot::default());
+        assert!(report.contains(env!("CARGO_PKG_VERSION")));
+
+        let url = build_device_request_url(&report, Some("Windows 11"));
+        assert!(url.starts_with(
+            "https://github.com/BeerLover47/WattPeek/issues/new?template=device_request.yml"
+        ));
+        assert!(url.contains("&os=Windows+11"));
+        assert!(url.contains("&diagnostics=WattPeek+v"));
+        assert!(url.len() <= MAX_ISSUE_URL_LEN);
+        assert!(!url.chars().any(|c| c.is_whitespace() || c.is_control()));
+    }
+
+    #[test]
+    fn build_device_request_url_caps_length_on_large_reports() {
+        let mut lines = vec!["WattPeek v1.1.0 Diagnostics (os=windows)".to_string()];
+        for i in 0..60 {
+            lines.push(format!(
+                "[hid] Vendor Device {i} vid_pid=1234:{i:04X} up_u=FF00:0001 outcome=UnsupportedProtocol detail=Openable vendor HID interface without a matching battery protocol"
+            ));
+        }
+        let report = lines.join("\n");
+        let url = build_device_request_url(&report, Some("Windows 11"));
+
+        assert!(url.len() <= MAX_ISSUE_URL_LEN);
+        assert!(url.contains("template=device_request.yml"));
+        assert!(url.contains("Ctrl%2BV"));
+        assert!(!url.chars().any(|c| c.is_whitespace() || c.is_control()));
     }
 }

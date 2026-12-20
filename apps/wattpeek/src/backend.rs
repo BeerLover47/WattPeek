@@ -1,4 +1,7 @@
-use crate::ipc::{daemon_port_file, ClientMsg, ServerMsg, SnapshotDto, UpdateInfo, UpdateStatus};
+use crate::ipc::{
+    constant_time_eq, daemon_port_file, generate_ipc_token, write_daemon_endpoint, ClientMsg,
+    ServerMsg, SnapshotDto, UpdateInfo, UpdateStatus,
+};
 use battmon_core::{
     AppConfig, BatteryProvider, ChargingState, DeviceAggregator, DeviceBattery, DiagnosticSnapshot,
     MockProvider, ProbeEntry, ProviderStatus,
@@ -16,10 +19,13 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, Notify, Semaphore};
 use tracing::{debug, info, warn};
 
 const HISTORY_SAVE_THROTTLE_SECS: u64 = 60;
+const IPC_MAX_LINE_BYTES: usize = 64 * 1024;
+const IPC_MAX_CONCURRENT_CLIENTS: usize = 32;
+const IPC_AUTH_TIMEOUT_SECS: u64 = 2;
 
 pub struct DaemonBackend {
     config_path: PathBuf,
@@ -34,9 +40,11 @@ pub struct DaemonBackend {
     update: RwLock<Option<UpdateInfo>>,
     update_status: RwLock<UpdateStatus>,
     manual_update_check: AtomicBool,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     installing_update: AtomicBool,
     hud_child: Mutex<Option<Child>>,
     ipc_port: Mutex<u16>,
+    ipc_token: String,
     wake_poll: Notify,
     tray_wake: Notify,
     update_wake: Notify,
@@ -103,6 +111,7 @@ impl DaemonBackend {
             installing_update: AtomicBool::new(false),
             hud_child: Mutex::new(None),
             ipc_port: Mutex::new(0),
+            ipc_token: generate_ipc_token(),
             wake_poll: Notify::new(),
             tray_wake: Notify::new(),
             update_wake: Notify::new(),
@@ -185,7 +194,7 @@ impl DaemonBackend {
 
     pub fn set_config(&self, cfg: AppConfig) {
         let clean = cfg.sanitized();
-        let (demo_changed, hotkey_changed, check_updates_changed, needs_poll) = self
+        let (demo_changed, hotkey_changed, check_updates_changed, lang_changed, needs_poll) = self
             .config
             .read()
             .map(|g| {
@@ -204,10 +213,11 @@ impl DaemonBackend {
                     demo,
                     g.hotkey != clean.hotkey || g.hotkey_enabled != clean.hotkey_enabled,
                     g.check_updates != clean.check_updates,
+                    g.language != clean.language,
                     poll,
                 )
             })
-            .unwrap_or((false, false, false, true));
+            .unwrap_or((false, false, false, false, true));
         if let Ok(mut guard) = self.config.write() {
             *guard = clean.clone();
         }
@@ -217,6 +227,11 @@ impl DaemonBackend {
             } else {
                 self.set_update_state(None, UpdateStatus::Idle);
             }
+        } else if lang_changed
+            && clean.check_updates
+            && self.update.read().map(|g| g.is_some()).unwrap_or(false)
+        {
+            self.update_wake.notify_one();
         }
         if hotkey_changed {
             crate::hotkey::reload();
@@ -460,7 +475,21 @@ impl DaemonBackend {
 
     pub fn quit_all(&self) {
         self.save_history_if_needed(true);
-        self.hide_hud();
+        let _ = self.server_tx.send(ServerMsg::CloseHud);
+        if let Ok(mut guard) = self.hud_child.lock() {
+            if let Some(mut child) = guard.take() {
+                for _ in 0..10 {
+                    if !matches!(child.try_wait(), Ok(None)) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+                if let Ok(None) = child.try_wait() {
+                    let _ = child.kill();
+                }
+                let _ = child.wait();
+            }
+        }
         let _ = std::fs::remove_file(daemon_port_file());
         std::process::exit(0);
     }
@@ -655,17 +684,16 @@ impl DaemonBackend {
 
     pub async fn run_daemon_loop(self: Arc<Self>, open_hud_on_start: bool) {
         crate::notifications::init();
+        crate::updater::sync_installed_display_version();
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback IPC");
         let port = listener.local_addr().unwrap().port();
         *self.ipc_port.lock().unwrap() = port;
 
-        let port_path = daemon_port_file();
-        if let Some(parent) = port_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        if let Err(err) = write_daemon_endpoint(port, &self.ipc_token) {
+            warn!("Failed to write IPC endpoint file: {err}");
         }
-        let _ = std::fs::write(&port_path, port.to_string());
         info!("WattPeek daemon listening on 127.0.0.1:{port}");
 
         // Initial poll + optionally open HUD immediately on startup.
@@ -701,21 +729,96 @@ impl DaemonBackend {
             }
         });
 
-        // IPC accept loop.
+        // IPC accept loop with bounded concurrent client limit.
+        let ipc_slots = Arc::new(Semaphore::new(IPC_MAX_CONCURRENT_CLIENTS));
         loop {
             let Ok((stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let Ok(permit) = ipc_slots.clone().try_acquire_owned() else {
+                warn!("Rejecting IPC connection: too many concurrent clients");
+                drop(stream);
                 continue;
             };
             let b = self.clone();
             tokio::spawn(async move {
                 Self::handle_ipc_client(b, stream).await;
+                drop(permit);
             });
         }
     }
 
+    /// Reads one LF-terminated UTF-8 line capped at `max_bytes` so a rogue client
+    /// cannot exhaust memory by streaming megabytes without a newline.
+    async fn read_capped_line<R: tokio::io::AsyncBufRead + Unpin>(
+        reader: &mut R,
+        max_bytes: usize,
+    ) -> Result<Option<String>, ()> {
+        let mut buf = Vec::new();
+        loop {
+            let available = reader.fill_buf().await.map_err(|_| ())?;
+            if available.is_empty() {
+                if buf.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
+                let to_take = nl_pos + 1;
+                if buf.len() + to_take > max_bytes {
+                    return Err(());
+                }
+                buf.extend_from_slice(&available[..nl_pos]);
+                reader.consume(to_take);
+                break;
+            }
+            let len = available.len();
+            if buf.len() + len > max_bytes {
+                return Err(());
+            }
+            buf.extend_from_slice(available);
+            reader.consume(len);
+        }
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+        String::from_utf8(buf).map(Some).map_err(|_| ())
+    }
+
     async fn handle_ipc_client(backend: Arc<Self>, stream: tokio::net::TcpStream) {
         let (read_half, mut write_half) = stream.into_split();
-        let mut lines = BufReader::new(read_half).lines();
+        let mut reader = BufReader::new(read_half);
+
+        // Require the very first line within 2s to authenticate with our session token.
+        // Rejects cross-protocol HTTP requests (e.g. browser CSRF) and unauthorized local clients immediately.
+        let auth_line = match tokio::time::timeout(
+            std::time::Duration::from_secs(IPC_AUTH_TIMEOUT_SECS),
+            Self::read_capped_line(&mut reader, IPC_MAX_LINE_BYTES),
+        )
+        .await
+        {
+            Ok(Ok(Some(line))) => line,
+            _ => return,
+        };
+        let authorized = match serde_json::from_str::<ClientMsg>(&auth_line) {
+            Ok(ClientMsg::Auth(token)) => {
+                constant_time_eq(token.as_bytes(), backend.ipc_token.as_bytes())
+            }
+            _ => false,
+        };
+        if !authorized {
+            warn!("Rejected unauthorized IPC connection");
+            return;
+        }
+        if let Ok(ack) = serde_json::to_string(&ServerMsg::AuthOk) {
+            if write_half.write_all(ack.as_bytes()).await.is_err()
+                || write_half.write_all(b"\n").await.is_err()
+                || write_half.flush().await.is_err()
+            {
+                return;
+            }
+        }
+
         let mut rx = backend.server_tx.subscribe();
 
         let (tx_out, mut rx_out) = tokio::sync::mpsc::unbounded_channel::<ServerMsg>();
@@ -741,11 +844,13 @@ impl DaemonBackend {
             }
         });
 
-        while let Ok(Some(line)) = lines.next_line().await {
+        while let Ok(Some(line)) = Self::read_capped_line(&mut reader, IPC_MAX_LINE_BYTES).await {
             let Ok(cmd) = serde_json::from_str::<ClientMsg>(&line) else {
-                continue;
+                warn!("Closing IPC connection after malformed message");
+                break;
             };
             match cmd {
+                ClientMsg::Auth(_) => {}
                 ClientMsg::Subscribe => {
                     let _ = tx_out.send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
                 }
@@ -768,5 +873,30 @@ impl DaemonBackend {
 
         broadcast_task.abort();
         writer_task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DaemonBackend;
+
+    #[tokio::test]
+    async fn read_capped_line_accepts_normal_and_rejects_oversized() {
+        let mut cursor = std::io::Cursor::new(b"hello\nworld\r\n".as_slice());
+        assert_eq!(
+            DaemonBackend::read_capped_line(&mut cursor, 32).await,
+            Ok(Some("hello".to_string()))
+        );
+        assert_eq!(
+            DaemonBackend::read_capped_line(&mut cursor, 32).await,
+            Ok(Some("world".to_string()))
+        );
+        assert_eq!(
+            DaemonBackend::read_capped_line(&mut cursor, 32).await,
+            Ok(None)
+        );
+
+        let mut big = std::io::Cursor::new(b"0123456789abcdef\n".as_slice());
+        assert_eq!(DaemonBackend::read_capped_line(&mut big, 8).await, Err(()));
     }
 }
