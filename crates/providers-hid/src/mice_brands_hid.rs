@@ -721,6 +721,7 @@ fn poll_endgame_gear(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPoll
 // 5. Cooler Master MM712 / MM731 (0x2516)
 // ============================================================================
 
+#[cfg(test)]
 pub fn is_cooler_master_status(buf: &[u8]) -> bool {
     let d = strip_optional_id0(buf, 13);
     d.len() >= 13 && d[0] == 0x47 && d[1] == 0x81

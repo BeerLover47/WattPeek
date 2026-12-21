@@ -50,7 +50,7 @@ mod platform {
     const MAX_WIDGET_DEVICES: usize = 8;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
-    pub(super) struct WidgetItem {
+    pub(crate) struct WidgetItem {
         pub category: DeviceCategory,
         pub percent: Option<u8>,
         pub charging: ChargingState,
@@ -78,18 +78,18 @@ mod platform {
         (items, overflow)
     }
 
-    pub(super) fn format_item_percent(percent: Option<u8>) -> String {
+    pub(crate) fn format_item_percent(percent: Option<u8>) -> String {
         match percent {
             Some(p) => format!("{}%", p.min(100)),
             None => "--%".to_string(),
         }
     }
 
-    pub(super) fn wide_null(s: &str) -> Vec<u16> {
+    pub(crate) fn wide_null(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    fn window_dpi(hwnd: HWND) -> u32 {
+    pub(crate) fn window_dpi(hwnd: HWND) -> u32 {
         type GetDpiForWindowFn = unsafe extern "system" fn(HWND) -> u32;
         let module_name = wide_null("user32.dll");
         unsafe {
@@ -787,7 +787,14 @@ mod platform {
 }
 
 #[cfg(target_os = "windows")]
-use platform::{format_item_percent, wide_null, WidgetItem};
+pub(crate) use platform::{format_item_percent, wide_null, window_dpi, WidgetItem};
+
+#[cfg(target_os = "windows")]
+pub(crate) use render::{
+    composite_gdi_text, create_segoe_font, draw_category_icon, draw_charging_bolt,
+    draw_vertical_divider, measure_single_text, measure_texts, overflow_badge_fg,
+    present_layered_bitmap, resolve_item_palette, sd_rounded_box, sd_segment, Canvas,
+};
 
 #[cfg(target_os = "windows")]
 pub use platform::spawn_taskbar_widget;

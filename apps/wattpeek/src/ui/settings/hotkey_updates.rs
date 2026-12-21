@@ -82,17 +82,10 @@ impl WattPeekApp {
         update_status: &UpdateStatus,
     ) {
         let lang = cfg.language;
-        let hotkey_title = if style.use_mono_labels {
-            RichText::new(i18n::settings_hotkey_title(lang))
-                .size(11.5)
-                .monospace()
-                .color(pal.muted)
-        } else {
-            RichText::new(i18n::settings_hotkey_title(lang))
-                .size(12.5)
-                .strong()
-                .color(pal.text)
-        };
+        let hotkey_title = RichText::new(i18n::settings_hotkey_title(lang))
+            .size(12.5)
+            .strong()
+            .color(pal.text);
         ui.label(hotkey_title);
 
         if crate::hotkey::is_native_hotkey_supported() {
@@ -173,7 +166,7 @@ impl WattPeekApp {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(i18n::shortcut_label(lang))
-                        .size(if style.compact_spacing { 12.0 } else { 13.0 })
+                        .size(13.0)
                         .color(pal.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -229,17 +222,10 @@ impl WattPeekApp {
         LayoutStyle::draw_divider(ui, pal);
         ui.add_space(4.0);
 
-        let updates_title = if style.use_mono_labels {
-            RichText::new(i18n::settings_updates_title(lang))
-                .size(11.5)
-                .monospace()
-                .color(pal.muted)
-        } else {
-            RichText::new(i18n::settings_updates_title(lang))
-                .size(12.5)
-                .strong()
-                .color(pal.text)
-        };
+        let updates_title = RichText::new(i18n::settings_updates_title(lang))
+            .size(12.5)
+            .strong()
+            .color(pal.text);
         ui.label(updates_title);
 
         let mut check_updates = cfg.check_updates;

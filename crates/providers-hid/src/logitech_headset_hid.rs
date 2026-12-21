@@ -812,9 +812,10 @@ fn poll_astro_a50_gen4(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPo
         return VendorPollStatus::NotApplicable;
     }
 
+    let link_req = build_astro_a50_gen4_request(A50_GEN4_CMD_LINK);
     let Some(linked) = crate::write_and_read_matching(
         dev,
-        &[A50_GEN4_REPORT_ID, A50_GEN4_CMD_LINK],
+        &link_req[..2],
         FRAME_SIZE,
         250,
         4,

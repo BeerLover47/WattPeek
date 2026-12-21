@@ -175,6 +175,28 @@ impl ThemePalette {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OverlayThemeRgb {
+    pub is_light: bool,
+    pub shell: [u8; 3],
+    pub border: [u8; 3],
+    pub muted: [u8; 3],
+    pub primary: [u8; 3],
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn overlay_theme_rgb(theme: UiTheme) -> OverlayThemeRgb {
+    let p = ThemePalette::from_theme(theme);
+    OverlayThemeRgb {
+        is_light: p.is_light,
+        shell: [p.shell.r(), p.shell.g(), p.shell.b()],
+        border: [p.border.r(), p.border.g(), p.border.b()],
+        muted: [p.muted.r(), p.muted.g(), p.muted.b()],
+        primary: [p.primary.r(), p.primary.g(), p.primary.b()],
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct LayoutStyle {
     pub(super) panel_radius: u8,
@@ -182,13 +204,6 @@ pub(super) struct LayoutStyle {
     pub(super) switch_radius: u8,
     pub(super) icon_btn_size: f32,
     pub(super) btn_height: f32,
-    pub(super) show_panel_bg: bool,
-    pub(super) show_panel_border: bool,
-    pub(super) show_btn_border: bool,
-    pub(super) transparent_idle_btn: bool,
-    pub(super) square_knob: bool,
-    pub(super) use_mono_labels: bool,
-    pub(super) compact_spacing: bool,
 }
 
 impl LayoutStyle {
@@ -199,41 +214,16 @@ impl LayoutStyle {
             switch_radius: 10,
             icon_btn_size: 27.0,
             btn_height: 27.0,
-            show_panel_bg: true,
-            show_panel_border: true,
-            show_btn_border: false,
-            transparent_idle_btn: true,
-            square_knob: false,
-            use_mono_labels: false,
-            compact_spacing: false,
         }
     }
 
     pub(super) fn panel_frame(self, pal: &ThemePalette, nested: bool) -> Frame {
-        let fill = if !self.show_panel_bg {
-            Color32::TRANSPARENT
-        } else if nested {
-            pal.shell
-        } else {
-            pal.card
-        };
-        let stroke = if self.show_panel_border {
-            Stroke::new(1.0_f32, pal.border)
-        } else {
-            Stroke::NONE
-        };
-        let margin = if !self.show_panel_bg {
-            Margin::symmetric(2, 4)
-        } else if self.compact_spacing {
-            Margin::symmetric(10, 8)
-        } else {
-            Margin::symmetric(12, 10)
-        };
+        let fill = if nested { pal.shell } else { pal.card };
         Frame::NONE
             .fill(fill)
-            .stroke(stroke)
+            .stroke(Stroke::new(1.0_f32, pal.border))
             .corner_radius(CornerRadius::same(self.panel_radius))
-            .inner_margin(margin)
+            .inner_margin(Margin::symmetric(12, 10))
     }
 
     pub(super) fn draw_divider(ui: &mut egui::Ui, pal: &ThemePalette) {

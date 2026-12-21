@@ -152,6 +152,9 @@ impl DaemonBackend {
                 ClientMsg::SetTaskbarReposition(active) => {
                     backend.set_taskbar_repositioning(active);
                 }
+                ClientMsg::SetMiniReposition(active) => {
+                    backend.set_mini_repositioning(active);
+                }
                 ClientMsg::RefreshNow => backend.trigger_refresh(),
                 ClientMsg::CheckUpdatesNow => backend.trigger_manual_update_check(),
                 ClientMsg::InstallUpdate => crate::updater::spawn_install_update(backend.clone()),
@@ -162,6 +165,7 @@ impl DaemonBackend {
 
         if subscribed {
             backend.set_taskbar_repositioning(false);
+            backend.set_mini_repositioning(false);
         }
         broadcast_task.abort();
         writer_task.abort();

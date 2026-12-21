@@ -1,7 +1,6 @@
-use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory, ProviderError};
-use hidapi::{HidApi, HidDevice};
+use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory};
+use hidapi::HidDevice;
 use std::collections::HashSet;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LOGITECH_VENDOR_ID: u16 = 0x046D;
 pub const HIDPP_USAGE_PAGE: u16 = 0xFF00;
@@ -783,57 +782,6 @@ pub fn poll_logitech_device_with_diagnostics(
     }
 
     outcome
-}
-
-/// Queries a Logitech HID++ device (direct `0xFF` or paired receiver slots `1..=6`).
-pub fn poll_logitech_device(
-    dev: &HidDevice,
-    info: &hidapi::DeviceInfo,
-    now: u64,
-) -> Vec<DeviceBattery> {
-    let mut seen = HashSet::new();
-    poll_logitech_device_with_diagnostics(dev, info, &mut seen, now).devices
-}
-
-/// Scans all connected Logitech HID++ interfaces (direct + Unifying/Bolt/Lightspeed slots 1..=6).
-pub fn poll_logitech_devices() -> Result<Vec<DeviceBattery>, ProviderError> {
-    let api = HidApi::new()
-        .map_err(|e| ProviderError::Unavailable(format!("HidApi init failed: {e}")))?;
-
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-
-    let mut infos: Vec<_> = api
-        .device_list()
-        .filter(|i| {
-            i.vendor_id() == LOGITECH_VENDOR_ID
-                && is_hidpp_interface(i.product_id(), i.usage_page(), i.usage())
-        })
-        .collect();
-    // Poll long HID++ 2.0 collections before short-only (usage == 0x0001) collections.
-    infos.sort_by_key(|i| {
-        !supports_hidpp20_long_for_device(i.product_id(), i.usage_page(), i.usage())
-    });
-
-    let mut seen_paths = HashSet::new();
-    let mut seen_ids = HashSet::new();
-    let mut results = Vec::new();
-
-    for info in infos {
-        let path_key = info.path().to_string_lossy().into_owned();
-        if !seen_paths.insert(path_key) {
-            continue;
-        }
-        let Ok(dev) = info.open_device(&api) else {
-            continue;
-        };
-        results
-            .extend(poll_logitech_device_with_diagnostics(&dev, info, &mut seen_ids, now).devices);
-    }
-
-    Ok(results)
 }
 
 #[cfg(test)]

@@ -4,9 +4,9 @@ use crate::i18n;
 use crate::ipc::{ClientMsg, UpdateInfo, UpdateStatus};
 use crate::ui::icons::HeaderIcon;
 use crate::ui::theme::{LayoutStyle, ThemePalette};
-#[cfg(target_os = "windows")]
-use crate::ui::widgets::header_chevron_button;
 use crate::ui::widgets::{action_pill_button, header_icon_button, ButtonColors};
+#[cfg(target_os = "windows")]
+use crate::ui::widgets::{header_chevron_button, toggle_switch};
 use crate::ui::WattPeekApp;
 use crate::url_open::open_https_url;
 #[cfg(target_os = "windows")]
@@ -24,6 +24,7 @@ impl WattPeekApp {
         pal: &ThemePalette,
         style: LayoutStyle,
         cfg: &AppConfig,
+        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] mini_repositioning: bool,
     ) {
         // Whole header band (incl. the shell margin above/beside it) is a background drag zone.
         // It is registered BEFORE the header controls so the buttons stay on top; a drag that
@@ -43,17 +44,13 @@ impl WattPeekApp {
 
         ui.horizontal(|ui| {
             if let Some(tex) = &self.logo_texture {
-                let logo_sz = if style.compact_spacing { 18.0 } else { 22.0 };
-                ui.add(egui::Image::new((tex.id(), Vec2::splat(logo_sz))));
+                ui.add(egui::Image::new((tex.id(), Vec2::splat(22.0))));
                 ui.add_space(2.0);
             }
-            let mut title_rt = RichText::new("WattPeek")
-                .size(if style.compact_spacing { 15.0 } else { 17.0 })
+            let title_rt = RichText::new("WattPeek")
+                .size(17.0)
                 .strong()
                 .color(pal.text);
-            if style.use_mono_labels {
-                title_rt = title_rt.monospace();
-            }
             ui.add(egui::Label::new(title_rt).selectable(false));
 
             let lang = cfg.language;
@@ -89,7 +86,8 @@ impl WattPeekApp {
                 }
                 #[cfg(target_os = "windows")]
                 {
-                    let group_rect = self.render_mini_bar_button(ui, pal, style, cfg);
+                    let group_rect =
+                        self.render_mini_bar_button(ui, pal, style, cfg, mini_repositioning);
                     control_rects.push(group_rect);
                 }
                 let refresh_btn = header_icon_button(
@@ -126,8 +124,8 @@ impl WattPeekApp {
         }
     }
 
-    /// Segmented Mini-Bar header button (Windows only): main icon part enters the overlay
-    /// (right-click opens the anchor popup), the small chevron part opens the anchor popup.
+    /// Segmented Mini-Bar header button (Windows only): main icon part toggles the independent
+    /// native overlay ON/OFF (right-click opens the anchor/toggle popup), the chevron opens the popup.
     /// Must be called inside a right-to-left layout. Returns the combined rect of both parts.
     #[cfg(target_os = "windows")]
     fn render_mini_bar_button(
@@ -136,6 +134,7 @@ impl WattPeekApp {
         pal: &ThemePalette,
         style: LayoutStyle,
         cfg: &AppConfig,
+        mini_repositioning: bool,
     ) -> Rect {
         let lang = cfg.language;
         let popup_id = egui::Id::new("mini_bar_anchor_popup");
@@ -157,7 +156,7 @@ impl WattPeekApp {
                     pal,
                     style,
                     HeaderIcon::MiniBar(cfg.mini_position),
-                    false,
+                    cfg.mini_mode,
                     i18n::tooltip_mini_bar(lang),
                 );
                 (chevron, main)
@@ -166,7 +165,7 @@ impl WattPeekApp {
 
         if main.clicked() {
             ui.memory_mut(|m| m.close_popup());
-            self.enter_mini_mode(ui.ctx(), cfg, false);
+            self.client.update_config(|c| c.mini_mode = !c.mini_mode);
             return main.rect.union(chevron.rect);
         }
         if chevron.clicked() || main.secondary_clicked() {
@@ -176,20 +175,35 @@ impl WattPeekApp {
         let anchor = main.union(chevron.clone());
         let group_rect = anchor.rect;
         let mut picked: Option<OverlayPosition> = None;
+        let mut toggle_reposition: Option<bool> = None;
         egui::popup::popup_below_widget(
             ui,
             popup_id,
             &anchor,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
-                ui.set_min_width(132.0);
-                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                ui.set_min_width(210.0);
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 5.0);
+
+                let mut show_mini = cfg.mini_mode;
+                if toggle_switch(
+                    ui,
+                    pal,
+                    style,
+                    i18n::mini_bar_show_label(lang),
+                    &mut show_mini,
+                ) {
+                    self.client.update_config(|c| c.mini_mode = show_mini);
+                }
+
+                LayoutStyle::draw_divider(ui, pal);
+
                 ui.label(
                     RichText::new(i18n::mini_bar_anchor_title(lang))
                         .size(11.0)
                         .color(pal.muted),
                 );
-                let cell_w = 40.0_f32;
+                let cell_w = 66.0_f32;
                 for row in [
                     OverlayPosition::PRESETS_TOP,
                     OverlayPosition::PRESETS_BOTTOM,
@@ -210,40 +224,66 @@ impl WattPeekApp {
                         }
                     });
                 }
+
                 let custom = OverlayPosition::Custom;
-                let colors = if cfg.mini_position == custom {
-                    ButtonColors::primary(pal)
-                } else {
-                    ButtonColors::neutral(pal)
-                };
-                let custom_label = format!("{} {}", custom.arrow(), custom.label(lang));
                 let w = cell_w * 3.0 + 8.0;
-                if action_pill_button(ui, style, &custom_label, colors, Some(w))
-                    .on_hover_text(i18n::overlay_move_manually(lang))
+                if mini_repositioning {
+                    if action_pill_button(
+                        ui,
+                        style,
+                        i18n::taskbar_lock_button(lang),
+                        ButtonColors::primary(pal),
+                        Some(w),
+                    )
                     .clicked()
-                {
-                    picked = Some(custom);
+                    {
+                        toggle_reposition = Some(false);
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(i18n::mini_bar_drag_hint(lang))
+                                .size(11.0)
+                                .color(pal.muted),
+                        )
+                        .wrap(),
+                    );
+                } else {
+                    let colors = if cfg.mini_position == custom {
+                        ButtonColors::primary(pal)
+                    } else {
+                        ButtonColors::neutral(pal)
+                    };
+                    let custom_label =
+                        format!("{} {}", custom.arrow(), i18n::overlay_move_manually(lang));
+                    if action_pill_button(ui, style, &custom_label, colors, Some(w)).clicked() {
+                        toggle_reposition = Some(true);
+                    }
                 }
             },
         );
 
         if let Some(position) = picked {
-            ui.memory_mut(|m| m.close_popup());
-            if position == OverlayPosition::Custom {
-                self.enter_mini_mode(ui.ctx(), cfg, true);
+            self.client.update_config(|c| c.mini_position = position);
+        }
+        if let Some(enable_drag) = toggle_reposition {
+            if enable_drag {
+                self.client.update_config(|c| {
+                    c.mini_mode = true;
+                    c.mini_position = OverlayPosition::Custom;
+                });
+                self.client.send(ClientMsg::SetMiniReposition(true));
+                ui.memory_mut(|m| m.close_popup());
             } else {
-                self.client.update_config(|c| c.mini_position = position);
+                self.client.send(ClientMsg::SetMiniReposition(false));
             }
         }
         group_rect
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::ui) fn render_footer(
         &self,
         ui: &mut egui::Ui,
         pal: &ThemePalette,
-        style: LayoutStyle,
         cfg: &AppConfig,
         devices: &[DeviceBattery],
         update: Option<&UpdateInfo>,
@@ -252,39 +292,26 @@ impl WattPeekApp {
         let lang = cfg.language;
         let count = devices.iter().filter(|d| !d.hidden).count();
         ui.horizontal(|ui| {
-            let mut count_rt =
-                RichText::new(i18n::footer_devices_count(lang, count, cfg.demo_mode))
-                    .size(11.5)
-                    .color(pal.muted);
-            if style.use_mono_labels {
-                count_rt = count_rt.monospace();
-            }
+            let count_rt = RichText::new(i18n::footer_devices_count(lang, count, cfg.demo_mode))
+                .size(11.5)
+                .color(pal.muted);
             ui.label(count_rt);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let mut ver_rt = RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                let ver_rt = RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                     .size(11.5)
                     .color(pal.muted);
-                if style.use_mono_labels {
-                    ver_rt = ver_rt.monospace();
-                }
                 ui.label(ver_rt);
 
                 if *update_status == UpdateStatus::Downloading {
-                    let mut dl_rt = RichText::new(i18n::update_downloading(lang))
+                    let dl_rt = RichText::new(i18n::update_downloading(lang))
                         .size(11.5)
                         .color(pal.primary_hover);
-                    if style.use_mono_labels {
-                        dl_rt = dl_rt.monospace();
-                    }
                     ui.label(dl_rt);
                 } else if let Some(update) = update {
-                    let mut upd_rt = RichText::new(format!("⬆ {}", update.version))
+                    let upd_rt = RichText::new(format!("⬆ {}", update.version))
                         .size(11.5)
                         .color(pal.primary_hover);
-                    if style.use_mono_labels {
-                        upd_rt = upd_rt.monospace();
-                    }
                     let can_auto_install = (cfg!(target_os = "windows")
                         || cfg!(target_os = "linux"))
                         && update.download_url.is_some();

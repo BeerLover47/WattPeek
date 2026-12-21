@@ -1,7 +1,6 @@
 use super::TrayGlyph;
 
 /// Renders a crisp 24x24 anti-aliased monochrome white symbolic icon in RGBA bytes.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn render_symbolic_rgba(glyph: TrayGlyph) -> Vec<u8> {
     const N: usize = 24;
     let mut alpha = [0.0_f32; N * N];
@@ -160,7 +159,7 @@ pub(crate) fn render_app_logo_rgba(light_surface: bool) -> (Vec<u8>, u32, u32) {
 
 /// Renders a crimson-red alert variant of the transparent Raiju silhouette for the Windows tray
 /// when any active device drops to or below the low-battery threshold.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn render_app_logo_low_rgba(light_surface: bool) -> (Vec<u8>, u32, u32) {
     let (mut rgba, w, h) = load_raiju_base_rgba();
     for px in rgba.as_chunks_mut::<4>().0 {
@@ -187,7 +186,7 @@ pub(super) fn render_app_logo_low_rgba(light_surface: bool) -> (Vec<u8>, u32, u3
 
 /// Renders a vivid electric green charging variant of the transparent Raiju silhouette for the
 /// Windows tray when any active device is charging (and none are low-battery).
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(target_os = "windows", test))]
 pub(super) fn render_app_logo_charging_rgba(light_surface: bool) -> (Vec<u8>, u32, u32) {
     let (mut rgba, w, h) = load_raiju_base_rgba();
     for px in rgba.as_chunks_mut::<4>().0 {

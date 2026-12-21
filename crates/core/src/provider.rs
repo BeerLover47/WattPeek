@@ -9,8 +9,6 @@ pub enum ProviderError {
     Unavailable(String),
     #[error("I/O or bus communication failed: {0}")]
     Transport(String),
-    #[error("protocol parse error: {0}")]
-    Protocol(String),
 }
 
 /// Combined devices and optional hardware probe entries returned by a provider poll.

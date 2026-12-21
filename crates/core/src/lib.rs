@@ -6,9 +6,7 @@ pub mod model;
 pub mod provider;
 
 pub use aggregator::{analyze_discharge, DeviceAggregator, DischargeStats};
-pub use config::{
-    AppConfig, OverlayPosition, TaskbarPosition, TaskbarStyle, UiLanguage, UiLayout, UiTheme,
-};
+pub use config::{AppConfig, OverlayPosition, TaskbarPosition, TaskbarStyle, UiLanguage, UiTheme};
 pub use hotkey::{HotkeyKey, HotkeySpec};
 pub use mock::{demo_history, MockProvider};
 pub use model::{

@@ -1,6 +1,7 @@
 use crate::config::AppConfig;
 use crate::model::{ChargingState, DeviceBattery, DeviceCategory, NotificationEvent};
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const HISTORY_RETENTION_SECS: u64 = 7 * 86_400;
@@ -231,6 +232,7 @@ impl DeviceAggregator {
     }
 
     /// Merges raw snapshots from all providers, updates history, and returns sorted devices plus alert events.
+    #[cfg(test)]
     pub fn ingest(
         &mut self,
         raw_devices: Vec<DeviceBattery>,

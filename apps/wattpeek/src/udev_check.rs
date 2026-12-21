@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-#[cfg(any(target_os = "linux", test))]
 const BUNDLED_UDEV_RULES: &str = include_str!("../../../linux/60-wattpeek-hid.rules");
 
 #[cfg(target_os = "linux")]

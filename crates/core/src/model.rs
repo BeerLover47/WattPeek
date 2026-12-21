@@ -324,10 +324,6 @@ impl ProbeOutcome {
             },
         }
     }
-
-    pub fn label_ru(self) -> &'static str {
-        self.label(UiLanguage::Ru)
-    }
 }
 
 /// Diagnostic entry for a detected USB/HID/Bluetooth/XInput endpoint.

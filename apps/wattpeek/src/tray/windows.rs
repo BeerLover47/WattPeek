@@ -118,8 +118,8 @@ fn build_windows_menu(
         }
     }
 
-    let main_hud_open = hud_open && !mini_mode;
-    let overlay_open = hud_open && mini_mode;
+    let main_hud_open = hud_open;
+    let overlay_open = mini_mode;
 
     let sep1 = PredefinedMenuItem::separator();
     let toggle_label = if main_hud_open {

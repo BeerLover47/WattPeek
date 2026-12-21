@@ -1,8 +1,7 @@
 use super::icons::{draw_header_icon, HeaderIcon};
 use super::theme::{LayoutStyle, ThemePalette};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke,
-    Vec2,
+    self, Align, Color32, CornerRadius, CursorIcon, Layout, Pos2, RichText, Sense, Stroke, Vec2,
 };
 
 #[derive(Default)]
@@ -91,10 +90,8 @@ pub(super) fn header_icon_button(
         pal.primary
     } else if resp.hovered() {
         pal.btn_hover
-    } else if style.transparent_idle_btn {
-        Color32::TRANSPARENT
     } else {
-        pal.btn_bg
+        Color32::TRANSPARENT
     };
     let fg = if active {
         Color32::WHITE
@@ -109,12 +106,11 @@ pub(super) fn header_icon_button(
     if bg != Color32::TRANSPARENT {
         p.rect_filled(rect, rad, bg);
     }
-    if style.show_btn_border || active {
-        let border = if active { pal.primary } else { pal.border };
+    if active {
         p.rect_stroke(
             rect,
             rad,
-            Stroke::new(1.0_f32, border),
+            Stroke::new(1.0_f32, pal.primary),
             egui::StrokeKind::Inside,
         );
     }
@@ -201,23 +197,17 @@ pub(super) fn action_pill_button(
     colors: ButtonColors,
     width: Option<f32>,
 ) -> egui::Response {
-    let font_size = if style.compact_spacing { 11.5 } else { 12.5 };
-    let font = if style.use_mono_labels {
-        egui::FontId::monospace(font_size)
-    } else {
-        egui::FontId::proportional(font_size)
-    };
+    let font = egui::FontId::proportional(12.5);
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_string(), font, colors.fg);
-    let pad = if style.compact_spacing { 16.0 } else { 22.0 };
-    let w = width.unwrap_or(galley.size().x + pad);
+    let w = width.unwrap_or(galley.size().x + 22.0);
     let h = style.btn_height;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
 
     let fill = if resp.hovered() {
         colors.hover
-    } else if style.transparent_idle_btn && colors.bg != colors.border {
+    } else if colors.bg != colors.border {
         Color32::TRANSPARENT
     } else {
         colors.bg
@@ -227,24 +217,18 @@ pub(super) fn action_pill_button(
     if fill != Color32::TRANSPARENT {
         p.rect_filled(rect, rad, fill);
     }
-    if style.show_btn_border || style.transparent_idle_btn {
-        let stroke_col = if style.transparent_idle_btn && !style.show_btn_border {
-            Color32::from_rgba_unmultiplied(
-                colors.border.r(),
-                colors.border.g(),
-                colors.border.b(),
-                120,
-            )
-        } else {
-            colors.border
-        };
-        p.rect_stroke(
-            rect,
-            rad,
-            Stroke::new(1.0_f32, stroke_col),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let stroke_col = Color32::from_rgba_unmultiplied(
+        colors.border.r(),
+        colors.border.g(),
+        colors.border.b(),
+        120,
+    );
+    p.rect_stroke(
+        rect,
+        rad,
+        Stroke::new(1.0_f32, stroke_col),
+        egui::StrokeKind::Inside,
+    );
     p.galley(
         Pos2::new(
             rect.center().x - galley.size().x * 0.5,
@@ -265,16 +249,10 @@ pub(super) fn toggle_switch(
     value: &mut bool,
 ) -> bool {
     let mut changed = false;
-    let label_size = if style.compact_spacing { 12.0 } else { 13.0 };
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(label_size).color(pal.text));
+        ui.label(RichText::new(label).size(13.0).color(pal.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let desired = if style.compact_spacing {
-                Vec2::new(32.0, 17.0)
-            } else {
-                Vec2::new(36.0, 20.0)
-            };
-            let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
             if resp.clicked() {
                 *value = !*value;
                 changed = true;
@@ -289,33 +267,13 @@ pub(super) fn toggle_switch(
             let p = ui.painter_at(rect);
             let rad = CornerRadius::same(style.switch_radius);
             p.rect_filled(rect, rad, bg);
-            if style.show_btn_border && !*value {
-                p.rect_stroke(
-                    rect,
-                    rad,
-                    Stroke::new(1.0_f32, pal.border),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            if style.square_knob {
-                let k_size = rect.height() - 6.0;
-                let kx = if *value {
-                    rect.right() - k_size - 3.0
-                } else {
-                    rect.left() + 3.0
-                };
-                let k_rect =
-                    Rect::from_min_size(Pos2::new(kx, rect.top() + 3.0), Vec2::splat(k_size));
-                p.rect_filled(k_rect, CornerRadius::same(1), Color32::WHITE);
+            let r = (rect.height() - 6.0) * 0.5;
+            let knob_x = if *value {
+                rect.right() - r - 3.0
             } else {
-                let r = (rect.height() - 6.0) * 0.5;
-                let knob_x = if *value {
-                    rect.right() - r - 3.0
-                } else {
-                    rect.left() + r + 3.0
-                };
-                p.circle_filled(Pos2::new(knob_x, rect.center().y), r, Color32::WHITE);
-            }
+                rect.left() + r + 3.0
+            };
+            p.circle_filled(Pos2::new(knob_x, rect.center().y), r, Color32::WHITE);
             if ui.is_enabled() {
                 resp.on_hover_cursor(CursorIcon::PointingHand);
             }

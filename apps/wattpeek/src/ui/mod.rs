@@ -1,21 +1,23 @@
 mod hud;
 mod icons;
-mod overlay;
 mod settings;
 mod theme;
 mod widgets;
+mod win32_window;
 
 use crate::i18n;
 use crate::ipc::HudClient;
-use battmon_core::{OverlayPosition, UiTheme};
+use battmon_core::UiTheme;
 use eframe::egui::{
     self, Align, CursorIcon, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, Pos2,
     Rect, ResizeDirection, RichText, Stroke, Vec2, ViewportCommand,
 };
-use overlay::apply_win32_window_mode;
 use std::sync::Arc;
+#[cfg(target_os = "windows")]
+pub(crate) use theme::{overlay_theme_rgb, OverlayThemeRgb};
 use theme::{LayoutStyle, ThemePalette};
 use widgets::{action_pill_button, ButtonColors, SmoothScrollState};
+use win32_window::apply_win32_hud_style;
 
 pub(super) struct RenameModalState {
     pub device_id: String,
@@ -36,14 +38,6 @@ pub struct WattPeekApp {
     logo_is_light: bool,
     settings_scroll: SmoothScrollState,
     devices_scroll: SmoothScrollState,
-    mini_mode: bool,
-    mini_repositioning: bool,
-    pending_passthrough_frames: u8,
-    last_topmost_refresh: f64,
-    last_mini_width: f32,
-    last_applied_preset: Option<OverlayPosition>,
-    last_saved_mini_pos: Option<[f32; 2]>,
-    saved_hud_pos: Option<Pos2>,
     animated_pct: std::collections::HashMap<String, f32>,
     pub(super) expanded_device: Option<String>,
     pub(super) history_window_7d: bool,
@@ -131,14 +125,6 @@ impl WattPeekApp {
             logo_is_light: initial_logo_light,
             settings_scroll: SmoothScrollState::default(),
             devices_scroll: SmoothScrollState::default(),
-            mini_mode: initial_cfg.mini_mode,
-            mini_repositioning: false,
-            pending_passthrough_frames: if initial_cfg.mini_mode { 2 } else { 0 },
-            last_topmost_refresh: 0.0,
-            last_mini_width: 240.0,
-            last_applied_preset: None,
-            last_saved_mini_pos: initial_cfg.mini_pos,
-            saved_hud_pos: None,
             animated_pct: std::collections::HashMap::new(),
             expanded_device: None,
             history_window_7d: false,
@@ -146,7 +132,7 @@ impl WattPeekApp {
             resize_track: None,
             pending_hud_resize: false,
             initial_win32_applied: false,
-            hud_hwnd: overlay::extract_win32_hwnd(cc),
+            hud_hwnd: win32_window::extract_win32_hwnd(cc),
         }
     }
 
@@ -159,17 +145,15 @@ impl WattPeekApp {
             self.pending_hud_resize = true;
         } else if self.pending_hud_resize {
             self.pending_hud_resize = false;
-            if !self.mini_mode {
-                Self::apply_hud_window_size(ctx, cfg.clamped_hud_size());
-            }
+            Self::apply_hud_window_size(ctx, cfg.clamped_hud_size());
         }
     }
 
     /// Frameless edge/corner resize: hit-tests the pointer against the window border and
-    /// hands the drag over to the OS via `BeginResize`. Only active in the full HUD.
+    /// hands the drag over to the OS via `BeginResize`.
     fn handle_frameless_resize(&mut self, ctx: &egui::Context) {
         self.resize_hover = None;
-        if self.mini_mode || self.show_close_modal || self.rename_modal.is_some() {
+        if self.show_close_modal || self.rename_modal.is_some() {
             return;
         }
         let screen = ctx.screen_rect();
@@ -202,10 +186,6 @@ impl WattPeekApp {
         let Some(mut track) = self.resize_track else {
             return;
         };
-        if self.mini_mode {
-            self.resize_track = None;
-            return;
-        }
         let now = ctx.input(|i| i.time);
         let size = ctx.screen_rect().size();
         if (size - track.last_size).length() > 0.5 {
@@ -291,16 +271,8 @@ impl eframe::App for WattPeekApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.client.take_restore_full_hud() {
-            if self.mini_mode {
-                self.exit_mini_mode(ctx);
-            } else {
-                apply_win32_window_mode(self.hud_hwnd, false, false, true, 255);
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
-            }
-        }
-        if self.client.take_enter_mini_mode() && !self.mini_mode {
-            let cfg_snap = self.client.snapshot().config;
-            self.enter_mini_mode(ctx, &cfg_snap, false);
+            apply_win32_hud_style(self.hud_hwnd, true);
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
 
         if ctx.input(|i| i.viewport().close_requested())
@@ -319,11 +291,13 @@ impl eframe::App for WattPeekApp {
             } else if self.show_close_modal {
                 self.show_close_modal = false;
             } else if !ctx.wants_keyboard_input() {
-                if self.mini_mode {
-                    self.exit_mini_mode(ctx);
-                } else if self.show_settings {
+                if self.show_settings {
                     self.show_settings = false;
                 } else {
+                    if self.client.snapshot().mini_repositioning {
+                        self.client
+                            .send(crate::ipc::ClientMsg::SetMiniReposition(false));
+                    }
                     self.client.send(crate::ipc::ClientMsg::HideToTray);
                 }
             }
@@ -333,15 +307,8 @@ impl eframe::App for WattPeekApp {
             self.recording_hotkey = false;
         }
 
-        if self.mini_mode
-            && self.mini_repositioning
-            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
-        {
-            self.lock_mini_position(ctx);
-        }
-
         let snap = self.client.snapshot();
-        if snap.taskbar_repositioning && (!self.show_settings || self.mini_mode) {
+        if snap.taskbar_repositioning && !self.show_settings {
             self.client
                 .send(crate::ipc::ClientMsg::SetTaskbarReposition(false));
         }
@@ -362,27 +329,17 @@ impl eframe::App for WattPeekApp {
 
         self.sync_ui_scale(ctx, cfg);
 
-        if self.mini_mode {
-            self.resize_hover = None;
-            self.resize_track = None;
-            self.render_mini_bar(ctx, &pal, style, cfg, &snap.devices);
-            return;
-        }
-
         if !self.initial_win32_applied {
             self.initial_win32_applied = true;
-            apply_win32_window_mode(self.hud_hwnd, false, false, true, 255);
+            apply_win32_hud_style(self.hud_hwnd, true);
         }
 
         self.handle_frameless_resize(ctx);
         self.track_resize_completion(ctx, cfg);
 
-        let shell_margin = if style.compact_spacing {
-            Margin::symmetric(14, 12)
-        } else {
-            Margin::symmetric(16, 14)
-        };
-        let shell_frame = Frame::NONE.fill(pal.shell).inner_margin(shell_margin);
+        let shell_frame = Frame::NONE
+            .fill(pal.shell)
+            .inner_margin(Margin::symmetric(16, 14));
 
         egui::CentralPanel::default()
             .frame(shell_frame)
@@ -394,8 +351,8 @@ impl eframe::App for WattPeekApp {
                     Stroke::new(1.0_f32, pal.border),
                     egui::StrokeKind::Inside,
                 );
-                self.render_header(ui, &pal, style, cfg);
-                ui.add_space(if style.compact_spacing { 8.0 } else { 10.0 });
+                self.render_header(ui, &pal, style, cfg, snap.mini_repositioning);
+                ui.add_space(10.0);
 
                 if self.show_settings {
                     let lang = cfg.language;
@@ -413,16 +370,14 @@ impl eframe::App for WattPeekApp {
                             self.recording_hotkey = false;
                         }
                         ui.add_space(6.0);
-                        let mut heading = RichText::new(i18n::tooltip_settings(lang))
-                            .size(13.0)
-                            .strong()
-                            .color(pal.text);
-                        if style.use_mono_labels {
-                            heading = heading.monospace();
-                        }
-                        ui.label(heading);
+                        ui.label(
+                            RichText::new(i18n::tooltip_settings(lang))
+                                .size(13.0)
+                                .strong()
+                                .color(pal.text),
+                        );
                     });
-                    ui.add_space(if style.compact_spacing { 6.0 } else { 8.0 });
+                    ui.add_space(8.0);
 
                     let scroll_height = (ui.available_height() - 28.0).max(160.0);
                     let mut settings_scroll = std::mem::take(&mut self.settings_scroll);
@@ -448,7 +403,6 @@ impl eframe::App for WattPeekApp {
                     self.render_footer(
                         ui,
                         &pal,
-                        style,
                         cfg,
                         &snap.devices,
                         snap.update.as_ref(),

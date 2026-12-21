@@ -34,16 +34,16 @@ impl WattPeekApp {
     ) {
         let lang = cfg.language;
         style.panel_frame(pal, false).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
+            ui.spacing_mut().item_spacing.y = 7.0;
 
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(i18n::language_label(lang))
-                        .size(if style.compact_spacing { 12.0 } else { 13.0 })
+                        .size(13.0)
                         .color(pal.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = if style.compact_spacing { 4.0 } else { 5.0 };
+                    ui.spacing_mut().item_spacing.x = 5.0;
                     for option in UiLanguage::ALL.into_iter().rev() {
                         let selected = cfg.language == option;
                         let colors = if selected {
@@ -63,11 +63,11 @@ impl WattPeekApp {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(i18n::ui_scale_label(lang))
-                        .size(if style.compact_spacing { 12.0 } else { 13.0 })
+                        .size(13.0)
                         .color(pal.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = if style.compact_spacing { 4.0 } else { 5.0 };
+                    ui.spacing_mut().item_spacing.x = 5.0;
                     let current = cfg.clamped_ui_scale();
                     for (scale, label) in UI_SCALE_PRESETS.into_iter().rev() {
                         let selected = (current - scale).abs() < 0.01;
@@ -106,48 +106,41 @@ impl WattPeekApp {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(i18n::theme_label(lang))
-                    .size(if style.compact_spacing { 12.0 } else { 13.0 })
+                    .size(13.0)
                     .color(pal.text),
             );
             {
                 let selected = cfg.theme == UiTheme::System;
-                let row_h = if style.compact_spacing { 24.0 } else { 27.0 };
                 let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 27.0), Sense::click());
                 let p = ui.painter_at(rect);
                 let bg = if selected {
                     pal.primary
                 } else if resp.hovered() {
                     pal.btn_hover
-                } else if style.transparent_idle_btn {
-                    Color32::TRANSPARENT
                 } else {
-                    pal.btn_bg
+                    Color32::TRANSPARENT
                 };
                 let rad = CornerRadius::same(style.control_radius);
                 if bg != Color32::TRANSPARENT {
                     p.rect_filled(rect, rad, bg);
                 }
-                if style.show_btn_border || selected || style.transparent_idle_btn {
-                    let stroke_col = if selected {
-                        pal.primary
-                    } else if style.transparent_idle_btn && !style.show_btn_border {
-                        Color32::from_rgba_unmultiplied(
-                            pal.border.r(),
-                            pal.border.g(),
-                            pal.border.b(),
-                            110,
-                        )
-                    } else {
-                        pal.border
-                    };
-                    p.rect_stroke(
-                        rect,
-                        rad,
-                        Stroke::new(1.0_f32, stroke_col),
-                        egui::StrokeKind::Inside,
-                    );
-                }
+                let stroke_col = if selected {
+                    pal.primary
+                } else {
+                    Color32::from_rgba_unmultiplied(
+                        pal.border.r(),
+                        pal.border.g(),
+                        pal.border.b(),
+                        110,
+                    )
+                };
+                p.rect_stroke(
+                    rect,
+                    rad,
+                    Stroke::new(1.0_f32, stroke_col),
+                    egui::StrokeKind::Inside,
+                );
                 // Split dark/light swatch dot for System theme.
                 let center = Pos2::new(rect.left() + 13.0, rect.center().y);
                 p.circle_filled(center, 5.0_f32, Color32::from_rgb(30, 38, 52));
@@ -165,16 +158,11 @@ impl WattPeekApp {
                     4.5_f32,
                     Color32::from_rgb(241, 245, 249),
                 );
-                let font = if style.use_mono_labels {
-                    egui::FontId::monospace(12.0)
-                } else {
-                    egui::FontId::proportional(12.0)
-                };
                 p.text(
                     Pos2::new(rect.left() + 24.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     UiTheme::System.label(lang),
-                    font,
+                    egui::FontId::proportional(12.0),
                     if selected { Color32::WHITE } else { pal.text },
                 );
                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -187,58 +175,46 @@ impl WattPeekApp {
                 for theme in UiTheme::ALL {
                     let t_pal = ThemePalette::from_theme(theme);
                     let selected = cfg.theme == theme;
-                    let row_h = if style.compact_spacing { 24.0 } else { 27.0 };
                     let (rect, resp) =
-                        ui.allocate_exact_size(Vec2::new(pill_w, row_h), Sense::click());
+                        ui.allocate_exact_size(Vec2::new(pill_w, 27.0), Sense::click());
                     let p = ui.painter_at(rect);
                     let bg = if selected {
                         pal.primary
                     } else if resp.hovered() {
                         pal.btn_hover
-                    } else if style.transparent_idle_btn {
-                        Color32::TRANSPARENT
                     } else {
-                        pal.btn_bg
+                        Color32::TRANSPARENT
                     };
                     let rad = CornerRadius::same(style.control_radius);
                     if bg != Color32::TRANSPARENT {
                         p.rect_filled(rect, rad, bg);
                     }
-                    if style.show_btn_border || selected || style.transparent_idle_btn {
-                        let stroke_col = if selected {
-                            pal.primary
-                        } else if style.transparent_idle_btn && !style.show_btn_border {
-                            Color32::from_rgba_unmultiplied(
-                                pal.border.r(),
-                                pal.border.g(),
-                                pal.border.b(),
-                                110,
-                            )
-                        } else {
-                            pal.border
-                        };
-                        p.rect_stroke(
-                            rect,
-                            rad,
-                            Stroke::new(1.0_f32, stroke_col),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+                    let stroke_col = if selected {
+                        pal.primary
+                    } else {
+                        Color32::from_rgba_unmultiplied(
+                            pal.border.r(),
+                            pal.border.g(),
+                            pal.border.b(),
+                            110,
+                        )
+                    };
+                    p.rect_stroke(
+                        rect,
+                        rad,
+                        Stroke::new(1.0_f32, stroke_col),
+                        egui::StrokeKind::Inside,
+                    );
                     p.circle_filled(
                         Pos2::new(rect.left() + 13.0, rect.center().y),
                         5.0_f32,
                         t_pal.swatch,
                     );
-                    let font = if style.use_mono_labels {
-                        egui::FontId::monospace(12.0)
-                    } else {
-                        egui::FontId::proportional(12.0)
-                    };
                     p.text(
                         Pos2::new(rect.left() + 24.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         theme.label(lang),
-                        font,
+                        egui::FontId::proportional(12.0),
                         if selected { Color32::WHITE } else { pal.text },
                     );
                     if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -316,17 +292,14 @@ impl WattPeekApp {
                 if cfg.taskbar_widget {
                     ui.add_space(2.0);
                     style.panel_frame(pal, true).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y =
-                            if style.compact_spacing { 5.0 } else { 6.0 };
+                        ui.spacing_mut().item_spacing.y = 6.0;
 
-                        let mut pos_hdr = RichText::new(i18n::taskbar_position_header(lang))
-                            .size(11.0)
-                            .strong()
-                            .color(pal.muted);
-                        if style.use_mono_labels {
-                            pos_hdr = pos_hdr.monospace();
-                        }
-                        ui.label(pos_hdr);
+                        ui.label(
+                            RichText::new(i18n::taskbar_position_header(lang))
+                                .size(11.0)
+                                .strong()
+                                .color(pal.muted),
+                        );
 
                         ui.columns(2, |cols| {
                             let options = [
@@ -392,14 +365,12 @@ impl WattPeekApp {
                         LayoutStyle::draw_divider(ui, pal);
                         ui.add_space(2.0);
 
-                        let mut style_hdr = RichText::new(i18n::taskbar_style_label(lang))
-                            .size(11.0)
-                            .strong()
-                            .color(pal.muted);
-                        if style.use_mono_labels {
-                            style_hdr = style_hdr.monospace();
-                        }
-                        ui.label(style_hdr);
+                        ui.label(
+                            RichText::new(i18n::taskbar_style_label(lang))
+                                .size(11.0)
+                                .strong()
+                                .color(pal.muted),
+                        );
 
                         let style_rows = [
                             [
@@ -459,20 +430,14 @@ impl WattPeekApp {
 
             if cfg.dev_mode {
                 ui.add_space(4.0);
-                if !style.show_panel_bg {
-                    LayoutStyle::draw_divider(ui, pal);
-                    ui.add_space(4.0);
-                }
                 style.panel_frame(pal, true).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = if style.compact_spacing { 5.0 } else { 7.0 };
-                    let mut dev_hdr = RichText::new(i18n::dev_section_header(lang))
-                        .size(11.5)
-                        .strong()
-                        .color(pal.muted);
-                    if style.use_mono_labels {
-                        dev_hdr = dev_hdr.monospace();
-                    }
-                    ui.label(dev_hdr);
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    ui.label(
+                        RichText::new(i18n::dev_section_header(lang))
+                            .size(11.5)
+                            .strong()
+                            .color(pal.muted),
+                    );
 
                     let mut demo = cfg.demo_mode;
                     if toggle_switch(ui, pal, style, i18n::demo_mode_label(lang), &mut demo) {
@@ -480,17 +445,16 @@ impl WattPeekApp {
                     }
 
                     let mut low_thresh = cfg.low_threshold;
-                    let label_size = if style.compact_spacing { 12.0 } else { 13.0 };
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(i18n::alert_threshold(lang))
-                                .size(label_size)
+                                .size(13.0)
                                 .color(pal.text),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
                                 RichText::new(format!("{low_thresh}%"))
-                                    .size(label_size)
+                                    .size(13.0)
                                     .strong()
                                     .color(pal.primary),
                             );

@@ -7,6 +7,7 @@ mod hotkey;
 mod i18n;
 mod ipc;
 mod notifications;
+mod overlay_widget;
 mod system_theme;
 mod taskbar_widget;
 mod tray;
@@ -22,9 +23,6 @@ use ipc::HudClient;
 
 pub(crate) const HUD_WIDTH: f32 = 368.0;
 pub(crate) const HUD_HEIGHT: f32 = 590.0;
-pub(crate) const MINI_HEIGHT: f32 = 30.0;
-pub(crate) const MINI_MIN_WIDTH: f32 = 72.0;
-pub(crate) const MINI_MAX_WIDTH: f32 = 520.0;
 
 fn log_file_path() -> std::path::PathBuf {
     ipc::app_data_dir().join("wattpeek.log")
@@ -218,22 +216,14 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
     // Window sizes are stored in egui points; the builder takes logical pixels before the
     // egui zoom factor is applied, so scale them by the configured UI scale.
     let scale = initial_cfg.clamped_ui_scale();
-    let initial_size = if initial_cfg.mini_mode {
-        [280.0 * scale, MINI_HEIGHT * scale]
-    } else {
-        let [w, h] = initial_cfg
-            .clamped_hud_size()
-            .unwrap_or([HUD_WIDTH, HUD_HEIGHT]);
-        [w * scale, h * scale]
-    };
-    let min_size = if initial_cfg.mini_mode {
-        [MINI_MIN_WIDTH * scale, 26.0 * scale]
-    } else {
-        [
-            battmon_core::config::HUD_MIN_WIDTH * scale,
-            battmon_core::config::HUD_MIN_HEIGHT * scale,
-        ]
-    };
+    let [w, h] = initial_cfg
+        .clamped_hud_size()
+        .unwrap_or([HUD_WIDTH, HUD_HEIGHT]);
+    let initial_size = [w * scale, h * scale];
+    let min_size = [
+        battmon_core::config::HUD_MIN_WIDTH * scale,
+        battmon_core::config::HUD_MIN_HEIGHT * scale,
+    ];
     let max_size = [
         battmon_core::config::HUD_MAX_WIDTH * scale,
         battmon_core::config::HUD_MAX_HEIGHT * scale,
@@ -249,15 +239,6 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
         .with_active(true)
         .with_app_id("wattpeek")
         .with_title("WattPeek");
-
-    if initial_cfg.mini_mode {
-        viewport = viewport.with_always_on_top().with_taskbar(false);
-        if initial_cfg.mini_position == battmon_core::OverlayPosition::Custom {
-            if let Some([x, y]) = initial_cfg.mini_pos {
-                viewport = viewport.with_position(egui::pos2(x, y));
-            }
-        }
-    }
 
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
@@ -409,6 +390,7 @@ fn main() -> eframe::Result<()> {
         tray::spawn_tray(backend.clone());
         updater::spawn_update_checker(backend.clone());
         taskbar_widget::spawn_taskbar_widget(backend.clone());
+        overlay_widget::spawn_overlay_widget(backend.clone());
         hotkey::spawn_global_hotkey(backend.clone());
         backend.run_daemon_loop(start_with_hud).await;
     });

@@ -39,27 +39,19 @@ pub fn is_system_light() -> bool {
 }
 
 /// Returns `true` if the OS currently prefers a light taskbar/system shell theme (cached for 2s).
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn is_taskbar_light() -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        static CACHE: OnceLock<Mutex<(Instant, bool)>> = OnceLock::new();
-        let cache =
-            CACHE.get_or_init(|| Mutex::new((Instant::now() - SYSTEM_THEME_CACHE_TTL, false)));
-        if let Ok(mut guard) = cache.lock() {
-            if guard.0.elapsed() < SYSTEM_THEME_CACHE_TTL {
-                return guard.1;
-            }
-            let detected = read_personalize_dword("SystemUsesLightTheme");
-            *guard = (Instant::now(), detected);
-            return detected;
+    static CACHE: OnceLock<Mutex<(Instant, bool)>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new((Instant::now() - SYSTEM_THEME_CACHE_TTL, false)));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.0.elapsed() < SYSTEM_THEME_CACHE_TTL {
+            return guard.1;
         }
-        read_personalize_dword("SystemUsesLightTheme")
+        let detected = read_personalize_dword("SystemUsesLightTheme");
+        *guard = (Instant::now(), detected);
+        return detected;
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        is_system_light()
-    }
+    read_personalize_dword("SystemUsesLightTheme")
 }
 
 #[cfg(target_os = "windows")]

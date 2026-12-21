@@ -109,7 +109,7 @@ impl ksni::Tray for WattPeekTray {
         let snap = self.backend.snapshot();
         let lang = snap.config.language;
         let hud_open = self.backend.is_hud_open();
-        let main_hud_open = hud_open && !snap.config.mini_mode;
+        let main_hud_open = hud_open;
 
         let mut items: Vec<MenuItem<Self>> = Vec::new();
         let visible_devs: Vec<&DeviceBattery> = snap

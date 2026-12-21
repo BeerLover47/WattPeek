@@ -19,7 +19,7 @@ const FAKE_UPDATE_STARTUP_DELAY_SECS: u64 = 1;
 const CHECK_INTERVAL_SECS: u64 = 2 * 60 * 60;
 const MAX_CHANGELOG_BYTES: u64 = 256 * 1024;
 
-pub(crate) fn parse_version(raw: &str) -> Option<(u64, u64, u64, bool)> {
+fn parse_version(raw: &str) -> Option<(u64, u64, u64, bool)> {
     let trimmed = raw.trim();
     let stripped = trimmed
         .strip_prefix('v')
@@ -51,7 +51,7 @@ pub(crate) fn parse_version(raw: &str) -> Option<(u64, u64, u64, bool)> {
     Some((major, minor, patch, is_prerelease))
 }
 
-pub(crate) fn is_newer(latest: &str, current: &str) -> bool {
+fn is_newer(latest: &str, current: &str) -> bool {
     let (Some((l_maj, l_min, l_pat, l_pre)), Some((c_maj, c_min, c_pat, c_pre))) =
         (parse_version(latest), parse_version(current))
     else {
@@ -74,7 +74,7 @@ fn fake_update_override() -> Option<String> {
     None
 }
 
-pub(crate) fn extract_tag_from_redirect_url(url: &str) -> Option<String> {
+fn extract_tag_from_redirect_url(url: &str) -> Option<String> {
     let rest = url.strip_prefix(RELEASES_TAG_PREFIX)?;
     let tag = rest
         .split(['?', '#', '/'])
@@ -105,7 +105,7 @@ pub(crate) fn sanitize_download_url(url: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn extract_changelog_section(changelog: &str, tag: &str) -> Option<String> {
+fn extract_changelog_section(changelog: &str, tag: &str) -> Option<String> {
     let clean_tag = tag.trim();
     let tag_no_v = clean_tag
         .strip_prefix('v')
@@ -241,7 +241,7 @@ fn fetch_latest(lang: UiLanguage) -> Result<UpdateInfo, String> {
     })
 }
 
-pub async fn run_check_once(backend: &Arc<DaemonBackend>, manual: bool) {
+async fn run_check_once(backend: &Arc<DaemonBackend>, manual: bool) {
     let current_version = env!("CARGO_PKG_VERSION");
     let lang = backend.config_snapshot().language;
     if manual {

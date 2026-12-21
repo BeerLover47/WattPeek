@@ -34,6 +34,7 @@ pub struct ExtraHeadsetModel {
     pub protocol: ExtraHeadsetProtocol,
     pub usage_page: u16,
     pub usage_id: u16,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub interface_number: i32,
     pub connection: ConnectionKind,
     pub source: &'static str,

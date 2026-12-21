@@ -245,7 +245,7 @@ pub(super) fn compute_widget_pos(
     match geom.orientation {
         TaskbarOrientation::Horizontal => {
             let raw_x = match pos {
-                TaskbarPosition::NearTray | TaskbarPosition::Left => geom
+                TaskbarPosition::NearTray => geom
                     .notify_rect
                     .left
                     .saturating_sub(widget_w)
@@ -264,7 +264,7 @@ pub(super) fn compute_widget_pos(
         }
         TaskbarOrientation::Vertical => {
             let raw_y = match pos {
-                TaskbarPosition::NearTray | TaskbarPosition::Left => geom
+                TaskbarPosition::NearTray => geom
                     .notify_rect
                     .top
                     .saturating_sub(widget_h)
@@ -404,11 +404,10 @@ mod tests {
             compute_widget_pos(&geom, w, h, TaskbarPosition::NearTray, None),
             (1494, 1038)
         );
-        // Legacy Left preset resolves identically to NearTray.
-        assert_eq!(
-            compute_widget_pos(&geom, w, h, TaskbarPosition::Left, None),
-            (1494, 1038)
-        );
+        // Legacy "left" JSON alias resolves identically to NearTray.
+        let legacy: TaskbarPosition = serde_json::from_str("\"left\"").unwrap();
+        assert_eq!(legacy, TaskbarPosition::NearTray);
+        assert_eq!(compute_widget_pos(&geom, w, h, legacy, None), (1494, 1038));
 
         let (min_x, max_x) = custom_axis_bounds(&geom, w, h);
         // Right limit stops cleanly before TrayNotifyWnd (never overlaps tray icons or clock).
@@ -436,11 +435,9 @@ mod tests {
             compute_widget_pos(&left_bar, w, h, TaskbarPosition::NearTray, None),
             (3, 758)
         );
-        // Vertical taskbars always fall back Left to NearTray so Start at the top is never covered.
-        assert_eq!(
-            compute_widget_pos(&left_bar, w, h, TaskbarPosition::Left, None),
-            (3, 758)
-        );
+        // Vertical taskbars keep legacy "left" mapped to NearTray so Start is never covered.
+        let legacy: TaskbarPosition = serde_json::from_str("\"left\"").unwrap();
+        assert_eq!(compute_widget_pos(&left_bar, w, h, legacy, None), (3, 758));
 
         let (min_y, max_y) = custom_axis_bounds(&left_bar, w, h);
         // Bottom limit stops cleanly above TrayNotifyWnd on vertical taskbars too.
@@ -517,25 +514,28 @@ mod tests {
 
     #[test]
     fn legacy_left_preset_always_maps_to_near_tray_across_all_layouts() {
-        // Centered Win 11 horizontal taskbar: legacy Left resolves to NearTray (1494px).
+        let legacy: TaskbarPosition = serde_json::from_str("\"left\"").unwrap();
+        assert_eq!(legacy, TaskbarPosition::NearTray);
+
+        // Centered Win 11 horizontal taskbar: legacy "left" resolves to NearTray (1494px).
         let centered = horiz_geom(48, 96);
         assert_eq!(
-            compute_widget_pos(&centered, 120, 36, TaskbarPosition::Left, None),
+            compute_widget_pos(&centered, 120, 36, legacy, None),
             (1494, 1038)
         );
 
-        // Left-aligned horizontal taskbar: legacy Left resolves to NearTray (1494px).
+        // Left-aligned horizontal taskbar: legacy "left" resolves to NearTray (1494px).
         let mut left_aligned = horiz_geom(48, 96);
         left_aligned.icons_centered = false;
         assert_eq!(
-            compute_widget_pos(&left_aligned, 120, 36, TaskbarPosition::Left, None),
+            compute_widget_pos(&left_aligned, 120, 36, legacy, None),
             (1494, 1038)
         );
 
-        // Vertical taskbar: legacy Left resolves to NearTray above TrayNotifyWnd (758px).
+        // Vertical taskbar: legacy "left" resolves to NearTray above TrayNotifyWnd (758px).
         let vert_left = vert_geom(62, 96, false);
         assert_eq!(
-            compute_widget_pos(&vert_left, 56, 136, TaskbarPosition::Left, None),
+            compute_widget_pos(&vert_left, 56, 136, legacy, None),
             (3, 758)
         );
     }

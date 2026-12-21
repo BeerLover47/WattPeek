@@ -35,14 +35,14 @@ pub(super) struct RenderParams<'a> {
 
 // ---- Anti-aliased SDF canvas & primitives (premultiplied BGRA) ----
 
-pub(super) struct Canvas<'a> {
+pub(crate) struct Canvas<'a> {
     pub pixels: &'a mut [u8],
     pub width: usize,
     pub height: usize,
 }
 
 impl Canvas<'_> {
-    pub(super) fn blend(&mut self, x: i32, y: i32, fg: [u8; 3], cov: f32) {
+    pub(crate) fn blend(&mut self, x: i32, y: i32, fg: [u8; 3], cov: f32) {
         if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height || cov <= 0.001 {
             return;
         }
@@ -69,7 +69,7 @@ impl Canvas<'_> {
     }
 }
 
-fn sd_segment(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+pub(crate) fn sd_segment(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
     let vx = x1 - x0;
     let vy = y1 - y0;
     let len2 = vx * vx + vy * vy;
@@ -83,7 +83,7 @@ fn sd_segment(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn sd_rounded_box(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, r: f32) -> f32 {
+pub(crate) fn sd_rounded_box(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, r: f32) -> f32 {
     let qx = (px - cx).abs() - (hx - r);
     let qy = (py - cy).abs() - (hy - r);
     qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
@@ -172,7 +172,7 @@ pub(super) fn eval_category_glyph(cat: DeviceCategory, px: f32, py: f32, aa: f32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ItemPalette {
+pub(crate) struct ItemPalette {
     pub icon_fg: [u8; 3],
     pub icon_alpha: f32,
     pub text_fg: [u8; 3],
@@ -180,7 +180,7 @@ pub(super) struct ItemPalette {
     pub bolt_fg: [u8; 3],
 }
 
-pub(super) fn resolve_item_palette(
+pub(crate) fn resolve_item_palette(
     percent: u8,
     charging: ChargingState,
     light_theme: bool,
@@ -237,7 +237,7 @@ pub(super) fn resolve_item_palette(
     }
 }
 
-fn draw_category_icon(
+pub(crate) fn draw_category_icon(
     canvas: &mut Canvas<'_>,
     origin: (i32, i32),
     icon_size: i32,
@@ -479,7 +479,7 @@ pub(super) fn draw_mini_ring(
     }
 }
 
-fn draw_vertical_divider(
+pub(crate) fn draw_vertical_divider(
     canvas: &mut Canvas<'_>,
     x: i32,
     y0: i32,
@@ -505,7 +505,12 @@ pub(super) fn draw_horizontal_divider(
     }
 }
 
-fn draw_charging_bolt(canvas: &mut Canvas<'_>, origin: (i32, i32), size: (i32, i32), fg: [u8; 3]) {
+pub(crate) fn draw_charging_bolt(
+    canvas: &mut Canvas<'_>,
+    origin: (i32, i32),
+    size: (i32, i32),
+    fg: [u8; 3],
+) {
     let (bolt_w, bolt_h) = size;
     let wf = bolt_w.max(6) as f32;
     let hf = bolt_h.max(10) as f32;
@@ -526,7 +531,7 @@ fn draw_charging_bolt(canvas: &mut Canvas<'_>, origin: (i32, i32), size: (i32, i
     }
 }
 
-unsafe fn create_segoe_font(font_px: i32) -> HFONT {
+pub(crate) unsafe fn create_segoe_font(font_px: i32) -> HFONT {
     let face = wide_null("Segoe UI");
     CreateFontW(
         -font_px,
@@ -546,7 +551,11 @@ unsafe fn create_segoe_font(font_px: i32) -> HFONT {
     )
 }
 
-unsafe fn measure_single_text(mem_dc: *mut c_void, font: HFONT, text: &str) -> (i32, i32) {
+pub(crate) unsafe fn measure_single_text(
+    mem_dc: *mut c_void,
+    font: HFONT,
+    text: &str,
+) -> (i32, i32) {
     let old_font = SelectObject(mem_dc, font);
     let utf16: Vec<u16> = text.encode_utf16().collect();
     let mut sz = SIZE { cx: 0, cy: 0 };
@@ -555,7 +564,7 @@ unsafe fn measure_single_text(mem_dc: *mut c_void, font: HFONT, text: &str) -> (
     (sz.cx.clamp(0, 512), sz.cy.clamp(0, 256))
 }
 
-fn overflow_badge_fg(light_theme: bool) -> [u8; 3] {
+pub(crate) fn overflow_badge_fg(light_theme: bool) -> [u8; 3] {
     if light_theme {
         [96, 108, 128]
     } else {
@@ -563,7 +572,7 @@ fn overflow_badge_fg(light_theme: bool) -> [u8; 3] {
     }
 }
 
-unsafe fn measure_texts(
+pub(crate) unsafe fn measure_texts(
     mem_dc: *mut c_void,
     font: HFONT,
     items: &[WidgetItem],
@@ -581,7 +590,7 @@ unsafe fn measure_texts(
     out
 }
 
-unsafe fn composite_gdi_text(
+pub(crate) unsafe fn composite_gdi_text(
     canvas: &mut Canvas<'_>,
     screen_dc: *mut c_void,
     font: HFONT,
@@ -1700,6 +1709,87 @@ unsafe fn render_vertical(
     Some((widget_w, widget_h, pixels))
 }
 
+/// Copies a premultiplied BGRA buffer into a 32-bit DIB section and presents it via
+/// `UpdateLayeredWindow` + `SetWindowPos`, restoring and releasing the temporary bitmap cleanly.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn present_layered_bitmap(
+    hwnd: HWND,
+    mem_dc: *mut c_void,
+    width: i32,
+    height: i32,
+    x: i32,
+    y: i32,
+    src_pixels: &[u8],
+) -> Option<(i32, i32, i32, i32)> {
+    let byte_len = if width > 0 && height > 0 && width <= 4096 && height <= 4096 {
+        (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+    } else {
+        None
+    }?;
+    if src_pixels.len() != byte_len {
+        return None;
+    }
+
+    let mut bmi: BITMAPINFO = std::mem::zeroed();
+    bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    let mut bits: *mut c_void = null_mut();
+    let hbm = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if hbm.is_null() || bits.is_null() {
+        return None;
+    }
+
+    let old_bm = SelectObject(mem_dc, hbm);
+    let dst = std::slice::from_raw_parts_mut(bits.cast::<u8>(), byte_len);
+    dst.copy_from_slice(src_pixels);
+
+    let pt_dst = POINT { x, y };
+    let pt_src = POINT { x: 0, y: 0 };
+    let sz = SIZE {
+        cx: width,
+        cy: height,
+    };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+
+    UpdateLayeredWindow(
+        hwnd,
+        null_mut(),
+        &pt_dst,
+        &sz,
+        mem_dc,
+        &pt_src,
+        0,
+        &blend,
+        ULW_ALPHA,
+    );
+    SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        x,
+        y,
+        width,
+        height,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    );
+
+    SelectObject(mem_dc, old_bm);
+    DeleteObject(hbm);
+
+    Some((x, y, width, height))
+}
+
 pub(super) fn render_and_present(
     hwnd: HWND,
     params: &RenderParams<'_>,
@@ -1721,101 +1811,23 @@ pub(super) fn render_and_present(
             TaskbarOrientation::Vertical => render_vertical(params, mode, screen_dc, mem_dc),
         };
 
-        let Some((widget_w, widget_h, src_pixels)) = rendered else {
-            DeleteDC(mem_dc);
-            if !screen_dc.is_null() {
-                ReleaseDC(null_mut(), screen_dc);
-            }
-            return None;
-        };
+        let result = rendered.and_then(|(widget_w, widget_h, src_pixels)| {
+            let (x, y) = compute_widget_pos(
+                params.geom,
+                widget_w,
+                widget_h,
+                params.pos,
+                params.custom_ratio,
+            );
+            present_layered_bitmap(hwnd, mem_dc, widget_w, widget_h, x, y, &src_pixels)
+        });
 
-        let byte_len = if widget_w > 0 && widget_h > 0 && widget_w <= 4096 && widget_h <= 4096 {
-            (widget_w as usize)
-                .checked_mul(widget_h as usize)
-                .and_then(|n| n.checked_mul(4))
-        } else {
-            None
-        };
-        let Some(byte_len) = byte_len.filter(|&len| src_pixels.len() == len) else {
-            DeleteDC(mem_dc);
-            if !screen_dc.is_null() {
-                ReleaseDC(null_mut(), screen_dc);
-            }
-            return None;
-        };
-
-        let mut bmi: BITMAPINFO = std::mem::zeroed();
-        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bmi.bmiHeader.biWidth = widget_w;
-        bmi.bmiHeader.biHeight = -widget_h;
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        bmi.bmiHeader.biCompression = BI_RGB;
-
-        let mut bits: *mut c_void = null_mut();
-        let hbm = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if hbm.is_null() || bits.is_null() {
-            DeleteDC(mem_dc);
-            if !screen_dc.is_null() {
-                ReleaseDC(null_mut(), screen_dc);
-            }
-            return None;
-        }
-
-        let old_bm = SelectObject(mem_dc, hbm);
-        let dst = std::slice::from_raw_parts_mut(bits.cast::<u8>(), byte_len);
-        dst.copy_from_slice(&src_pixels);
-
-        let (x, y) = compute_widget_pos(
-            params.geom,
-            widget_w,
-            widget_h,
-            params.pos,
-            params.custom_ratio,
-        );
-
-        let pt_dst = POINT { x, y };
-        let pt_src = POINT { x: 0, y: 0 };
-        let sz = SIZE {
-            cx: widget_w,
-            cy: widget_h,
-        };
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-
-        UpdateLayeredWindow(
-            hwnd,
-            null_mut(),
-            &pt_dst,
-            &sz,
-            mem_dc,
-            &pt_src,
-            0,
-            &blend,
-            ULW_ALPHA,
-        );
-        SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            x,
-            y,
-            widget_w,
-            widget_h,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-
-        SelectObject(mem_dc, old_bm);
-        DeleteObject(hbm);
         DeleteDC(mem_dc);
         if !screen_dc.is_null() {
             ReleaseDC(null_mut(), screen_dc);
         }
 
-        Some((x, y, widget_w, widget_h))
+        result
     }
 }
 

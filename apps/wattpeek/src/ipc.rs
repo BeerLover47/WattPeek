@@ -46,6 +46,8 @@ pub struct SnapshotDto {
     pub update_status: UpdateStatus,
     #[serde(default)]
     pub taskbar_repositioning: bool,
+    #[serde(default)]
+    pub mini_repositioning: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +60,7 @@ pub enum ClientMsg {
     UpdateConfig(Box<AppConfig>),
     SetAutostart(bool),
     SetTaskbarReposition(bool),
+    SetMiniReposition(bool),
     RefreshNow,
     CheckUpdatesNow,
     InstallUpdate,
@@ -72,7 +75,6 @@ pub enum ServerMsg {
     Snapshot(Box<SnapshotDto>),
     CloseHud,
     FocusHud,
-    EnterMiniMode,
 }
 
 #[cfg(unix)]
@@ -271,7 +273,7 @@ pub fn write_daemon_endpoint(port: u16, token: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn parse_daemon_endpoint(raw: &str) -> Option<(u16, String)> {
+fn parse_daemon_endpoint(raw: &str) -> Option<(u16, String)> {
     let (port_str, token_str) = raw.trim().split_once(':')?;
     let port = port_str.trim().parse::<u16>().ok()?;
     let token = token_str.trim();
@@ -281,7 +283,7 @@ pub fn parse_daemon_endpoint(raw: &str) -> Option<(u16, String)> {
     Some((port, token.to_string()))
 }
 
-pub fn read_daemon_endpoint() -> Option<(u16, String)> {
+fn read_daemon_endpoint() -> Option<(u16, String)> {
     let raw = std::fs::read_to_string(daemon_port_file()).ok()?;
     parse_daemon_endpoint(&raw)
 }
@@ -442,7 +444,6 @@ pub struct HudClient {
     snapshot: RwLock<SnapshotDto>,
     ctx: Mutex<Option<egui::Context>>,
     restore_full_hud: AtomicBool,
-    enter_mini_mode: AtomicBool,
     closing: AtomicBool,
 }
 
@@ -475,10 +476,10 @@ impl HudClient {
                 update: None,
                 update_status: UpdateStatus::Idle,
                 taskbar_repositioning: false,
+                mini_repositioning: false,
             }),
             ctx: Mutex::new(None),
             restore_full_hud: AtomicBool::new(false),
-            enter_mini_mode: AtomicBool::new(false),
             closing: AtomicBool::new(false),
         });
 
@@ -510,21 +511,12 @@ impl HudClient {
                     }
                     ServerMsg::FocusHud => {
                         c_reader.restore_full_hud.store(true, Ordering::SeqCst);
-                        c_reader.enter_mini_mode.store(false, Ordering::SeqCst);
                         if let Ok(guard) = c_reader.ctx.lock() {
                             if let Some(ctx) = guard.as_ref() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(
-                                    false,
-                                ));
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                                 ctx.request_repaint();
                             }
                         }
-                    }
-                    ServerMsg::EnterMiniMode => {
-                        c_reader.enter_mini_mode.store(true, Ordering::SeqCst);
-                        c_reader.restore_full_hud.store(false, Ordering::SeqCst);
-                        c_reader.request_repaint();
                     }
                 }
             }
@@ -545,10 +537,6 @@ impl HudClient {
 
     pub fn take_restore_full_hud(&self) -> bool {
         self.restore_full_hud.swap(false, Ordering::SeqCst)
-    }
-
-    pub fn take_enter_mini_mode(&self) -> bool {
-        self.enter_mini_mode.swap(false, Ordering::SeqCst)
     }
 
     pub fn is_closing(&self) -> bool {
@@ -632,6 +620,7 @@ mod tests {
         assert!(dto.histories.is_empty());
         assert_eq!(dto.update, None);
         assert!(!dto.taskbar_repositioning);
+        assert!(!dto.mini_repositioning);
     }
 
     #[test]
@@ -662,6 +651,7 @@ mod tests {
             update: Some(update.clone()),
             update_status: UpdateStatus::Available,
             taskbar_repositioning: true,
+            mini_repositioning: true,
         };
 
         let json = serde_json::to_string(&original).expect("SnapshotDto should serialize");
@@ -702,6 +692,15 @@ mod tests {
         assert!(matches!(
             repo_decoded,
             ClientMsg::SetTaskbarReposition(true)
+        ));
+
+        let mini_repo_json = serde_json::to_string(&ClientMsg::SetMiniReposition(true))
+            .expect("ClientMsg::SetMiniReposition should serialize");
+        let mini_repo_decoded: ClientMsg = serde_json::from_str(&mini_repo_json)
+            .expect("ClientMsg::SetMiniReposition should deserialize");
+        assert!(matches!(
+            mini_repo_decoded,
+            ClientMsg::SetMiniReposition(true)
         ));
     }
 

@@ -25,18 +25,32 @@ pub fn refresh_button(lang: UiLanguage) -> &'static str {
     tr(lang, "Refresh", "Обновить")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn tooltip_mini_bar_position(lang: UiLanguage) -> &'static str {
     tr(
         lang,
-        "Mini-bar position (right-click the icon also works)",
-        "Позиция мини-полоски (или ПКМ по иконке)",
+        "Mini-bar settings & position (right-click the icon also works)",
+        "Настройки и позиция мини-бара (или ПКМ по иконке)",
     )
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
+pub fn mini_bar_show_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "Show mini-bar", "Показывать мини-бар")
+}
+
+#[cfg(target_os = "windows")]
 pub fn mini_bar_anchor_title(lang: UiLanguage) -> &'static str {
     tr(lang, "Mini-bar position", "Позиция мини-полоски")
+}
+
+#[cfg(target_os = "windows")]
+pub fn mini_bar_drag_hint(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Drag the mini-bar anywhere, then click ✓ or Lock.",
+        "Перетащите мини-бар куда удобно, затем нажмите ✓ или «Зафиксировать».",
+    )
 }
 
 pub fn ui_scale_label(lang: UiLanguage) -> &'static str {
@@ -59,30 +73,23 @@ pub fn back_button(lang: UiLanguage) -> &'static str {
     tr(lang, "← Back", "← Назад")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn tooltip_mini_bar(lang: UiLanguage) -> &'static str {
     tr(
         lang,
-        "Mini-bar overlay (click-through, game-safe)",
-        "Мини-полоска оверлей (пропускает мышь, безопасно для игр)",
+        "Toggle mini-bar overlay (click-through, game-safe)",
+        "Вкл/выкл мини-бар оверлей (пропускает мышь, безопасно для игр)",
     )
 }
 
+#[cfg(target_os = "windows")]
 pub fn mini_empty(lang: UiLanguage) -> &'static str {
     tr(lang, "No devices", "Нет устройств")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn overlay_move_manually(lang: UiLanguage) -> &'static str {
     tr(lang, "Move manually", "Переместить вручную")
-}
-
-pub fn overlay_lock_tooltip(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "Lock position & enable click-through (Enter)",
-        "Зафиксировать позицию и пропуск мыши (Enter)",
-    )
 }
 
 // Settings
@@ -105,7 +112,7 @@ pub fn notifications_hint(lang: UiLanguage, threshold: u8) -> String {
     }
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_widget_label(lang: UiLanguage) -> &'static str {
     tr(
         lang,
@@ -114,57 +121,57 @@ pub fn taskbar_widget_label(lang: UiLanguage) -> &'static str {
     )
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_pos_near_tray(lang: UiLanguage) -> &'static str {
     tr(lang, "Near tray", "У трея")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_pos_custom(lang: UiLanguage) -> &'static str {
     tr(lang, "Custom", "Своя")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_position_header(lang: UiLanguage) -> &'static str {
     tr(lang, "POSITION", "РАСПОЛОЖЕНИЕ")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_style_label(lang: UiLanguage) -> &'static str {
     tr(lang, "APPEARANCE", "ОФОРМЛЕНИЕ")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_style_bars(lang: UiLanguage) -> &'static str {
     tr(lang, "Bars", "Полоски")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_style_rings(lang: UiLanguage) -> &'static str {
     tr(lang, "Rings", "Кольца")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_style_compact(lang: UiLanguage) -> &'static str {
     tr(lang, "Compact", "Компакт")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_style_minimal(lang: UiLanguage) -> &'static str {
     tr(lang, "Minimal", "Минимал")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_move_button(lang: UiLanguage) -> &'static str {
     tr(lang, "Move on taskbar", "Переместить")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_lock_button(lang: UiLanguage) -> &'static str {
     tr(lang, "Lock position", "Зафиксировать")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn taskbar_drag_hint(lang: UiLanguage) -> &'static str {
     tr(
         lang,
@@ -435,12 +442,12 @@ pub fn tray_hide_to_tray(lang: UiLanguage) -> &'static str {
     tr(lang, "Hide to tray", "Скрыть в трей")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn tray_show_overlay(lang: UiLanguage) -> &'static str {
     tr(lang, "Show overlay", "Показать оверлей")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(target_os = "windows")]
 pub fn tray_hide_overlay(lang: UiLanguage) -> &'static str {
     tr(lang, "Hide overlay", "Скрыть оверлей")
 }
@@ -457,7 +464,7 @@ pub fn tray_exit(lang: UiLanguage) -> &'static str {
     tr(lang, "Exit", "Выход")
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 pub fn tray_accessible_desc(lang: UiLanguage) -> &'static str {
     tr(
         lang,
@@ -467,11 +474,11 @@ pub fn tray_accessible_desc(lang: UiLanguage) -> &'static str {
 }
 
 // Desktop notifications
-pub fn notif_full_title(_lang: UiLanguage, name: &str) -> String {
+fn notif_full_title(name: &str) -> String {
     format!("{name}: 100%")
 }
 
-pub fn notif_full_body(lang: UiLanguage) -> &'static str {
+fn notif_full_body(lang: UiLanguage) -> &'static str {
     tr(
         lang,
         "Battery is fully charged.",
@@ -510,7 +517,7 @@ pub fn notification_text(event: &NotificationEvent, lang: UiLanguage) -> (String
             }
         },
         NotificationEvent::FullCharge { device_name, .. } => (
-            notif_full_title(lang, device_name),
+            notif_full_title(device_name),
             notif_full_body(lang).to_string(),
         ),
     }

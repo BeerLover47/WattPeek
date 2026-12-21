@@ -1,5 +1,5 @@
 use crate::VendorPollStatus;
-use battmon_core::{ChargingState, ConnectionKind, DeviceBattery, DeviceCategory};
+use battmon_core::{ChargingState, ConnectionKind, DeviceCategory};
 use hidapi::{DeviceInfo, HidDevice};
 
 pub const SONY_VENDOR_ID: u16 = 0x054C;
@@ -150,18 +150,6 @@ pub fn poll_sony_controller_with_status(
         "hid-sony",
         now,
     )])
-}
-
-/// Polls a Sony PlayStation controller if the collection exposes gamepad input reports.
-pub fn try_poll_sony_controller(
-    dev: &HidDevice,
-    info: &DeviceInfo,
-    now: u64,
-) -> Option<DeviceBattery> {
-    match poll_sony_controller_with_status(dev, info, now) {
-        VendorPollStatus::Matched(mut devs) => devs.pop(),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

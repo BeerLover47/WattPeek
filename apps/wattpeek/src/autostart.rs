@@ -2,7 +2,7 @@
 
 /// Escapes an executable path for use inside double quotes in a Desktop Entry `Exec=` value
 /// per the XDG Desktop Entry Specification (strips CR/LF/NUL, escapes `\`, `"`, `` ` ``, `$`, doubles `%`).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn escape_xdg_exec_arg(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {

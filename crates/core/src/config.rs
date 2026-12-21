@@ -85,20 +85,6 @@ impl UiTheme {
             },
         }
     }
-
-    pub fn label_ru(self) -> &'static str {
-        self.label(UiLanguage::Ru)
-    }
-}
-
-/// HUD interface layout (unified 2×2 tiles grid).
-/// Legacy layout values in older `config.json` files deserialize cleanly into `Tiles`.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum UiLayout {
-    #[default]
-    #[serde(other)]
-    Tiles,
 }
 
 /// Screen anchor preset (or custom dragged position) for the click-through Mini-Bar overlay.
@@ -168,8 +154,8 @@ impl OverlayPosition {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskbarPosition {
-    Left,
     #[default]
+    #[serde(alias = "left")]
     NearTray,
     Custom,
 }
@@ -198,9 +184,7 @@ pub struct AppConfig {
     pub dev_mode: bool,
     pub language: UiLanguage,
     pub theme: UiTheme,
-    pub layout: UiLayout,
     pub show_device_names: bool,
-    pub show_telemetry: bool,
     pub fast_polling: bool,
     pub taskbar_widget: bool,
     pub taskbar_position: TaskbarPosition,
@@ -268,9 +252,7 @@ impl Default for AppConfig {
             dev_mode: false,
             language: UiLanguage::En,
             theme: UiTheme::Graphite,
-            layout: UiLayout::Tiles,
             show_device_names: false,
-            show_telemetry: false,
             fast_polling: false,
             taskbar_widget: true,
             taskbar_position: TaskbarPosition::NearTray,
@@ -302,14 +284,18 @@ impl AppConfig {
         };
         self.low_threshold = self.low_threshold.clamp(5, 50);
         self.critical_threshold = self.critical_threshold.clamp(1, self.low_threshold);
-        if self.taskbar_position == TaskbarPosition::Left {
-            self.taskbar_position = TaskbarPosition::NearTray;
-        }
         self.taskbar_custom_x = self.taskbar_custom_x.map(|v| {
             if v.is_finite() {
                 v.clamp(0.0, 1.0)
             } else {
                 0.5
+            }
+        });
+        self.mini_pos = self.mini_pos.and_then(|[x, y]| {
+            if x.is_finite() && y.is_finite() {
+                Some([x.clamp(-32_768.0, 32_768.0), y.clamp(-32_768.0, 32_768.0)])
+            } else {
+                None
             }
         });
         match crate::hotkey::HotkeySpec::parse(&self.hotkey) {
@@ -469,7 +455,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_layouts_deserialize_to_tiles() {
+    fn legacy_layouts_are_ignored_on_deserialize() {
         for legacy in [
             "flyout",
             "minimal",
@@ -479,14 +465,41 @@ mod tests {
             "tiles",
             "future_mode",
         ] {
-            let json = format!(r#"{{"layout":"{legacy}"}}"#);
+            let json = format!(r#"{{"layout":"{legacy}","poll_interval_secs":35}}"#);
             let cfg: AppConfig = serde_json::from_str(&json).expect("config should deserialize");
-            assert_eq!(cfg.layout, UiLayout::Tiles);
+            assert_eq!(cfg.poll_interval_secs, 35);
         }
-        assert_eq!(
-            serde_json::to_string(&UiLayout::Tiles).unwrap(),
-            r#""tiles""#
-        );
+    }
+
+    #[test]
+    fn mini_pos_sanitizes_non_finite_and_out_of_range_values() {
+        let out_of_range = AppConfig {
+            mini_pos: Some([-999_999.0, 999_999.0]),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(out_of_range.mini_pos, Some([-32_768.0, 32_768.0]));
+
+        let nan_pos = AppConfig {
+            mini_pos: Some([f32::NAN, 120.0]),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(nan_pos.mini_pos, None);
+
+        let inf_pos = AppConfig {
+            mini_pos: Some([120.0, f32::INFINITY]),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(inf_pos.mini_pos, None);
+
+        let valid = AppConfig {
+            mini_pos: Some([100.0, 200.0]),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(valid.mini_pos, Some([100.0, 200.0]));
     }
 
     #[test]

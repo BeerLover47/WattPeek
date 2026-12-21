@@ -9,7 +9,6 @@ pub(super) enum HeaderIcon {
     Refresh,
     #[cfg(target_os = "windows")]
     MiniBar(OverlayPosition),
-    Check,
     Settings,
     Close,
 }
@@ -126,22 +125,6 @@ pub(super) fn draw_header_icon(painter: &egui::Painter, rect: Rect, icon: Header
                     painter.circle_filled(c, 1.3_f32, accent);
                 }
             }
-        }
-        HeaderIcon::Check => {
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 4.2, c.y + 0.2),
-                    Pos2::new(c.x - 1.2, c.y + 3.4),
-                ],
-                s,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 1.2, c.y + 3.4),
-                    Pos2::new(c.x + 4.4, c.y - 3.2),
-                ],
-                s,
-            );
         }
     }
 }

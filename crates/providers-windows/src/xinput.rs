@@ -75,10 +75,7 @@ impl Drop for ComGuard {
 }
 
 /// Computes an exact clamped battery percentage from WinRT `BatteryReport` mWh values.
-pub(crate) fn compute_gip_battery_percent(
-    remaining_mwh: Option<i32>,
-    full_mwh: Option<i32>,
-) -> Option<u8> {
+fn compute_gip_battery_percent(remaining_mwh: Option<i32>, full_mwh: Option<i32>) -> Option<u8> {
     let rem = remaining_mwh?;
     let full = full_mwh?;
     if full <= 0 {
@@ -89,7 +86,7 @@ pub(crate) fn compute_gip_battery_percent(
 }
 
 /// Maps WinRT `BatteryStatus` to `ChargingState`.
-pub(crate) fn map_gip_battery_status(status: BatteryStatus, percent: Option<u8>) -> ChargingState {
+fn map_gip_battery_status(status: BatteryStatus, percent: Option<u8>) -> ChargingState {
     match status {
         BatteryStatus::Charging => ChargingState::Charging,
         BatteryStatus::Discharging => ChargingState::Discharging,
@@ -259,7 +256,7 @@ fn poll_gaming_input_sync(
 }
 
 /// Maps XInput discrete battery level enum to an approximate percentage.
-pub(crate) fn map_battery_level(level: BATTERY_LEVEL) -> Option<u8> {
+fn map_battery_level(level: BATTERY_LEVEL) -> Option<u8> {
     match level {
         BATTERY_LEVEL_EMPTY => Some(10),
         BATTERY_LEVEL_LOW => Some(35),
@@ -270,7 +267,7 @@ pub(crate) fn map_battery_level(level: BATTERY_LEVEL) -> Option<u8> {
 }
 
 /// Returns `true` when the XInput battery type represents a wireless power source.
-pub(crate) fn is_wireless_battery_type(battery_type: BATTERY_TYPE) -> bool {
+fn is_wireless_battery_type(battery_type: BATTERY_TYPE) -> bool {
     !matches!(battery_type, BATTERY_TYPE_DISCONNECTED | BATTERY_TYPE_WIRED)
 }
 

@@ -5,10 +5,12 @@ mod linux;
 mod windows;
 
 use crate::i18n;
-use battmon_core::{ChargingState, DeviceBattery, DeviceCategory, UiLanguage};
+#[cfg(any(target_os = "linux", test))]
+use battmon_core::DeviceCategory;
+use battmon_core::{ChargingState, DeviceBattery, UiLanguage};
 
 /// Builds the tray tooltip description used on Linux StatusNotifier.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 fn format_tray_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
     let visible: Vec<_> = devices
         .iter()
@@ -28,7 +30,7 @@ fn format_tray_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
         .join("\n")
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(target_os = "windows", test))]
 fn shorten_name_chars(name: &str, max_chars: usize) -> String {
     let chars: Vec<char> = name.trim().chars().collect();
     if chars.len() <= max_chars {
@@ -43,7 +45,7 @@ fn shorten_name_chars(name: &str, max_chars: usize) -> String {
 }
 
 /// Formats a Windows tray tooltip strictly within the 63-char legacy `szTip` cap so percentages are never clipped.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg(any(target_os = "windows", test))]
 fn format_win_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
     const MAX_TIP_UNITS: usize = 63;
     let visible: Vec<&DeviceBattery> = devices
@@ -120,7 +122,7 @@ enum TrayGlyph {
     Battery,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 impl TrayGlyph {
     fn from_devices(devices: &[DeviceBattery]) -> Self {
         let visible: Vec<&DeviceBattery> = devices

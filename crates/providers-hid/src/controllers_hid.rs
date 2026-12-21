@@ -38,7 +38,6 @@ pub enum ControllerReading {
         charging: ChargingState,
         voltage_mv: Option<u16>,
     },
-    Sleeping,
 }
 
 // ---- Shared helpers ----
@@ -464,7 +463,6 @@ fn poll_flydigi(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPollStatu
                 now,
             )])
         }
-        ControllerReading::Sleeping => VendorPollStatus::Sleeping(format!("{} asleep", spec.name)),
     }
 }
 
@@ -550,31 +548,27 @@ fn poll_gamesir(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPollStatu
         ) else {
             return VendorPollStatus::Sleeping("GameSir Nova 2 asleep or no reply".into());
         };
-        if let ControllerReading::Online {
+        let ControllerReading::Online {
             percent,
             charging,
             voltage_mv,
-        } = reading
-        {
-            let conn = if pid == 0x100F {
-                ConnectionKind::WiredUsb
-            } else {
-                ConnectionKind::UsbDongle
-            };
-            let name =
-                crate::clean_product_name(info).unwrap_or_else(|| "GameSir Nova 2".to_string());
-            return VendorPollStatus::Matched(vec![build_gamepad_device(
-                format!("gamesir:nova2:{serial}"),
-                Some(name),
-                conn,
-                percent,
-                charging,
-                voltage_mv,
-                "hid-gamesir",
-                now,
-            )]);
-        }
-        return VendorPollStatus::Sleeping("GameSir Nova 2 asleep".into());
+        } = reading;
+        let conn = if pid == 0x100F {
+            ConnectionKind::WiredUsb
+        } else {
+            ConnectionKind::UsbDongle
+        };
+        let name = crate::clean_product_name(info).unwrap_or_else(|| "GameSir Nova 2".to_string());
+        return VendorPollStatus::Matched(vec![build_gamepad_device(
+            format!("gamesir:nova2:{serial}"),
+            Some(name),
+            conn,
+            percent,
+            charging,
+            voltage_mv,
+            "hid-gamesir",
+            now,
+        )]);
     }
 
     // Super Nova / Tarantula Pro (0x103E, UP 0xFFA0)
@@ -600,25 +594,22 @@ fn poll_gamesir(dev: &HidDevice, info: &DeviceInfo, now: u64) -> VendorPollStatu
         ) else {
             return VendorPollStatus::Sleeping("GameSir Super Nova asleep or no reply".into());
         };
-        if let ControllerReading::Online {
+        let ControllerReading::Online {
             percent,
             charging,
             voltage_mv,
-        } = reading
-        {
-            let name = gamesir_super_nova_name(info.product_string());
-            return VendorPollStatus::Matched(vec![build_gamepad_device(
-                format!("gamesir:103e:{serial}"),
-                Some(name),
-                ConnectionKind::UsbDongle,
-                percent,
-                charging,
-                voltage_mv,
-                "hid-gamesir",
-                now,
-            )]);
-        }
-        return VendorPollStatus::Sleeping("GameSir Super Nova asleep".into());
+        } = reading;
+        let name = gamesir_super_nova_name(info.product_string());
+        return VendorPollStatus::Matched(vec![build_gamepad_device(
+            format!("gamesir:103e:{serial}"),
+            Some(name),
+            ConnectionKind::UsbDongle,
+            percent,
+            charging,
+            voltage_mv,
+            "hid-gamesir",
+            now,
+        )]);
     }
 
     VendorPollStatus::NotApplicable
