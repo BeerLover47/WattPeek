@@ -734,21 +734,10 @@ pub fn matches_brand_headset_interface(
                 usage_page == 0xFF12 || usage_page == 0xFF13
             }
         }
+        BrandHeadsetProtocol::JblLegacyFeature if model.usage_page == 0 => true,
+        #[cfg(not(target_os = "linux"))]
         BrandHeadsetProtocol::JblLegacyFeature => {
-            if model.usage_page == 0 {
-                true
-            } else {
-                #[cfg(target_os = "linux")]
-                {
-                    let _ = usage;
-                    usage_page == model.usage_page || usage_page == 0
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    usage_page == model.usage_page
-                        && (model.usage_id == 0 || usage == model.usage_id)
-                }
-            }
+            usage_page == model.usage_page && (model.usage_id == 0 || usage == model.usage_id)
         }
         _ => {
             #[cfg(target_os = "linux")]
