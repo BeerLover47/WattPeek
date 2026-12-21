@@ -402,16 +402,20 @@ pub fn io_report_lengths_id0(desc: &[u8]) -> (usize, usize) {
 
         match item_type {
             0 if tag == 0x08 && report_id == 0 => {
-                in_bits += report_size * report_count;
+                in_bits = in_bits.saturating_add(report_size.saturating_mul(report_count));
             }
             0 if tag == 0x09 && report_id == 0 => {
-                out_bits += report_size * report_count;
+                out_bits = out_bits.saturating_add(report_size.saturating_mul(report_count));
             }
             1 => match tag {
                 0x07 => report_size = val,
                 0x08 => report_id = val as u8,
                 0x09 => report_count = val,
-                0x0A => stack.push((report_size, report_count, report_id)),
+                0x0A => {
+                    if stack.len() < 32 {
+                        stack.push((report_size, report_count, report_id));
+                    }
+                }
                 0x0B => {
                     if let Some((rs, rc, rid)) = stack.pop() {
                         report_size = rs;
@@ -533,7 +537,7 @@ fn exchange_query(
     }
     let deadline = Instant::now() + Duration::from_millis(TIMEOUT_MS);
     let mut buf = [0u8; 65];
-    loop {
+    for _ in 0..64 {
         let rem = deadline.saturating_duration_since(Instant::now());
         if rem.is_zero() {
             return None;
@@ -552,6 +556,7 @@ fn exchange_query(
             return Some(res);
         }
     }
+    None
 }
 
 fn is_32_byte_io_collection(dev: &HidDevice) -> bool {

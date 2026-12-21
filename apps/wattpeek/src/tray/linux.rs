@@ -95,6 +95,15 @@ impl ksni::Tray for WattPeekTray {
         self.backend.toggle_hud();
     }
 
+    fn watcher_online(&self) {
+        info!("Linux StatusNotifier watcher online; tray registered");
+    }
+
+    fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
+        warn!("Linux StatusNotifier watcher offline ({reason:?}); waiting for watcher to appear");
+        true
+    }
+
     fn menu(&self) -> Vec<MenuItem<Self>> {
         use ksni::menu::StandardItem;
         let snap = self.backend.snapshot();
@@ -180,26 +189,36 @@ impl ksni::Tray for WattPeekTray {
 
 pub fn spawn_tray(backend: Arc<DaemonBackend>) {
     tokio::spawn(async move {
-        let tray = WattPeekTray {
-            backend: backend.clone(),
-        };
-        match tray.spawn().await {
-            Ok(handle) => {
-                info!("Linux StatusNotifier tray registered");
-                loop {
-                    tokio::select! {
-                        _ = backend.wait_tray_wake() => {}
-                        _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
+        let initial_delay = std::time::Duration::from_secs(2);
+        let max_delay = std::time::Duration::from_secs(30);
+        let mut backoff = initial_delay;
+
+        loop {
+            let tray = WattPeekTray {
+                backend: backend.clone(),
+            };
+            match tray.assume_sni_available(true).spawn().await {
+                Ok(handle) => {
+                    backoff = initial_delay;
+                    info!("Linux StatusNotifier tray service started");
+                    loop {
+                        tokio::select! {
+                            _ = backend.wait_tray_wake() => {}
+                            _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
+                        }
+                        if handle.is_closed() {
+                            warn!("Linux StatusNotifier tray handle closed; re-registering");
+                            break;
+                        }
+                        let _ = handle.update(|_| {}).await;
                     }
-                    if handle.is_closed() {
-                        break;
-                    }
-                    let _ = handle.update(|_| {}).await;
+                }
+                Err(err) => {
+                    warn!("StatusNotifier tray unavailable: {err}; retrying in {backoff:?}");
                 }
             }
-            Err(err) => {
-                warn!("StatusNotifier tray unavailable: {err}");
-            }
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(max_delay);
         }
     });
 }

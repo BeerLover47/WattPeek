@@ -2,6 +2,7 @@
 
 mod autostart;
 mod backend;
+mod cli_status;
 mod hotkey;
 mod i18n;
 mod ipc;
@@ -9,8 +10,11 @@ mod notifications;
 mod system_theme;
 mod taskbar_widget;
 mod tray;
+#[cfg(any(target_os = "linux", test))]
+mod udev_check;
 mod ui;
 mod updater;
+mod url_open;
 
 use backend::DaemonBackend;
 use eframe::egui;
@@ -23,16 +27,24 @@ pub(crate) const MINI_MIN_WIDTH: f32 = 72.0;
 pub(crate) const MINI_MAX_WIDTH: f32 = 520.0;
 
 fn log_file_path() -> std::path::PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("wattpeek")
-        .join("wattpeek.log")
+    ipc::app_data_dir().join("wattpeek.log")
+}
+
+fn is_symlink_path(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 fn append_panic_line(msg: &str) {
     let path = log_file_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        if ipc::ensure_private_dir(parent).is_err() {
+            return;
+        }
+    }
+    if is_symlink_path(&path) {
+        return;
     }
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -46,23 +58,28 @@ fn append_panic_line(msg: &str) {
 
 fn init_logging(is_hud: bool) {
     let path = log_file_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let dir_ok = path
+        .parent()
+        .map(|p| ipc::ensure_private_dir(p).is_ok())
+        .unwrap_or(true);
 
-    let truncate = !is_hud
-        && std::fs::metadata(&path)
-            .map(|m| m.len() > 512 * 1024)
-            .unwrap_or(false);
-    if truncate {
-        let _ = std::fs::write(&path, b"");
-    }
+    let file = if dir_ok && !is_symlink_path(&path) {
+        let truncate = !is_hud
+            && std::fs::metadata(&path)
+                .map(|m| m.len() > 512 * 1024)
+                .unwrap_or(false);
+        if truncate {
+            let _ = std::fs::write(&path, b"");
+        }
 
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .ok();
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok()
+    } else {
+        None
+    };
 
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -279,7 +296,20 @@ fn run_hud_process(port: u16) -> eframe::Result<()> {
     res
 }
 
+#[cfg(target_os = "windows")]
+fn harden_dll_search_order() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "windows")]
+    harden_dll_search_order();
+
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let is_hud = raw_args.first().map(String::as_str) == Some("--hud");
     init_logging(is_hud);
@@ -288,6 +318,7 @@ fn main() -> eframe::Result<()> {
     let mut wake_action = ipc::WakeAction::Show;
     let mut run_diag_once = false;
     let mut run_test_notify = false;
+    let mut status_format: Option<cli_status::StatusFormat> = None;
     let mut args = raw_args.into_iter();
     while let Some(flag) = args.next() {
         if flag == "--hud" {
@@ -308,7 +339,30 @@ fn main() -> eframe::Result<()> {
             run_diag_once = true;
         } else if flag == "--test-notify" {
             run_test_notify = true;
+        } else if flag == "--status" {
+            status_format = Some(cli_status::StatusFormat::Json);
+        } else if flag == "--waybar" {
+            status_format = Some(cli_status::StatusFormat::Waybar);
+        } else if flag == "--polybar" {
+            status_format = Some(cli_status::StatusFormat::Polybar);
         }
+    }
+
+    if let Some(fmt) = status_format {
+        let snap = if let Some(live) = ipc::fetch_daemon_snapshot() {
+            live
+        } else {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async move {
+                let backend = DaemonBackend::new();
+                backend.refresh_real_once().await
+            })
+        };
+        println!("{}", cli_status::format_status(&snap, fmt));
+        return Ok(());
     }
 
     if run_test_notify {

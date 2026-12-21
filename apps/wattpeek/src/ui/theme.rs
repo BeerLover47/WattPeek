@@ -247,35 +247,33 @@ impl LayoutStyle {
     }
 }
 
-pub(super) fn level_color(pct: Option<u8>, charging: ChargingState, is_light: bool) -> Color32 {
+pub(super) fn level_color(
+    pct: Option<u8>,
+    charging: ChargingState,
+    low_threshold: u8,
+    is_light: bool,
+) -> Color32 {
     if charging == ChargingState::Charging {
         return if is_light {
-            Color32::from_rgb(37, 99, 235)
+            Color32::from_rgb(12, 136, 90)
         } else {
-            Color32::from_rgb(96, 165, 250)
+            Color32::from_rgb(52, 211, 153)
         };
     }
     match pct {
         None => Color32::from_rgb(148, 158, 180),
-        Some(p) if p <= 25 => {
+        Some(p) if p <= low_threshold => {
             if is_light {
-                Color32::from_rgb(225, 29, 72)
+                Color32::from_rgb(220, 38, 38)
             } else {
-                Color32::from_rgb(251, 113, 133)
+                Color32::from_rgb(248, 113, 113)
             }
         }
-        Some(p) if p <= 40 => {
+        Some(_) => {
             if is_light {
-                Color32::from_rgb(217, 119, 6)
+                Color32::from_rgb(10, 128, 118)
             } else {
-                Color32::from_rgb(251, 191, 36)
-            }
-        }
-        _ => {
-            if is_light {
-                Color32::from_rgb(5, 150, 105)
-            } else {
-                Color32::from_rgb(52, 211, 153)
+                Color32::from_rgb(45, 212, 191)
             }
         }
     }

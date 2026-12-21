@@ -1,13 +1,23 @@
+pub mod airoha_headset_hid;
+pub mod asus_rog_hid;
 pub mod compx_hid;
+pub mod controllers_hid;
+pub mod corsair_bragi_hid;
 pub mod corsair_hyperx_hid;
+pub mod headset_extra_hid;
 pub mod hid_report_battery;
 pub mod lamzu_hid;
+pub mod logitech_headset_hid;
 pub mod logitech_hidpp;
+pub mod mice_brands_hid;
+pub mod mice_oem_hid;
+pub mod razer_headset_hid;
 pub mod razer_hid;
 pub mod rongyuan_hid;
 pub mod sonix_hid;
 pub mod sony_hid;
 pub mod steelseries_hid;
+pub mod steelseries_mouse_hid;
 
 use async_trait::async_trait;
 use battmon_core::{
@@ -30,18 +40,29 @@ type VendorPollFn = fn(&HidDevice, &DeviceInfo, u64) -> VendorPollStatus;
 
 const VENDOR_POLLERS: &[VendorPollFn] = &[
     sony_hid::poll_sony_controller_with_status,
+    controllers_hid::poll_controller_with_status,
+    logitech_headset_hid::poll_logitech_headset_with_status,
     steelseries_hid::poll_steelseries_with_status,
+    steelseries_mouse_hid::poll_steelseries_mouse_with_status,
+    razer_headset_hid::poll_razer_headset_with_status,
+    corsair_bragi_hid::poll_corsair_bragi_with_status,
+    corsair_hyperx_hid::poll_corsair_hyperx_with_status,
+    asus_rog_hid::poll_asus_rog_with_status,
+    airoha_headset_hid::poll_airoha_or_brand_headset_with_status,
+    headset_extra_hid::poll_extra_headset_with_status,
+    mice_brands_hid::poll_brand_mouse_with_status,
+    mice_oem_hid::poll_oem_mouse_with_status,
     compx_hid::poll_compx_with_status,
     lamzu_hid::poll_lamzu_with_status,
     razer_hid::poll_razer_with_status,
-    corsair_hyperx_hid::poll_corsair_hyperx_with_status,
     rongyuan_hid::poll_rongyuan_with_status,
     sonix_hid::poll_sonix_with_status,
 ];
 
 /// Cross-platform universal USB/HID battery provider (Windows & Linux via `hidapi`).
-/// Scans standard HID Battery/Power descriptors as well as Logitech, Sony, SteelSeries,
-/// Compx/CX52850, LAMZU Aurora, Razer, Corsair, HyperX, Rongyuan, and SONiX wireless protocols.
+/// Scans standard HID Battery/Power descriptors as well as Logitech, Sony (DualSense/DualShock/INZONE),
+/// SteelSeries, EPOS, MCHOSE, ATK, Compx/CX52850, LAMZU Aurora, Razer, Corsair, HyperX, Rongyuan,
+/// and SONiX wireless protocols.
 pub struct HidBatteryProvider;
 
 impl HidBatteryProvider {
@@ -56,6 +77,85 @@ impl Default for HidBatteryProvider {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod win_hid_input {
+    use std::ffi::CStr;
+    use std::os::raw::c_void;
+
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const OPEN_EXISTING: u32 = 3;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *const c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: isize,
+        ) -> isize;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    #[link(name = "hid")]
+    extern "system" {
+        fn HidD_GetInputReport(
+            hid_device_object: isize,
+            report_buffer: *mut c_void,
+            report_buffer_length: u32,
+        ) -> u8;
+    }
+
+    /// Reads a HID Input Report over the USB control pipe (`HidD_GetInputReport`) on Windows.
+    /// `buf[0]` must be pre-populated with the requested Report ID.
+    pub fn get_input_report_by_path(path: &CStr, buf: &mut [u8]) -> Option<usize> {
+        if buf.is_empty() || buf.len() > u32::MAX as usize {
+            return None;
+        }
+        let path_str = path.to_str().ok()?;
+        let wide: Vec<u16> = path_str.encode_utf16().chain(std::iter::once(0)).collect();
+
+        // SAFETY: `wide` is NUL-terminated UTF-16 valid for the duration of `CreateFileW`,
+        // `buf` points to `buf.len()` writable bytes, and `handle` is closed unconditionally
+        // before returning when valid.
+        unsafe {
+            let mut handle = CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                0,
+            );
+            if handle == INVALID_HANDLE_VALUE {
+                handle = CreateFileW(
+                    wide.as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    0,
+                );
+            }
+            if handle == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let ok =
+                HidD_GetInputReport(handle, buf.as_mut_ptr().cast::<c_void>(), buf.len() as u32)
+                    != 0;
+            CloseHandle(handle);
+            ok.then_some(buf.len())
+        }
+    }
+}
+
 pub(crate) fn try_get_input_report(dev: &HidDevice, buf: &mut [u8]) -> Option<usize> {
     #[cfg(not(target_os = "windows"))]
     {
@@ -65,6 +165,26 @@ pub(crate) fn try_get_input_report(dev: &HidDevice, buf: &mut [u8]) -> Option<us
     {
         let _ = (dev, buf);
         None
+    }
+}
+
+/// Reads a HID Input Report over the control pipe (`HidD_GetInputReport` on Windows,
+/// `HidDevice::get_input_report` on Linux/macOS). Only call on strictly matched devices
+/// that require control-pipe input reports (Airoha RACE, Alienware AW920H, Apple Magic).
+pub(crate) fn get_control_input_report(
+    dev: &HidDevice,
+    info: &DeviceInfo,
+    buf: &mut [u8],
+) -> Option<usize> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = info;
+        dev.get_input_report(buf).ok()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = dev;
+        win_hid_input::get_input_report_by_path(info.path(), buf)
     }
 }
 
@@ -211,6 +331,17 @@ fn format_matched_detail(dev: &DeviceBattery) -> String {
     format!("{name}: {pct} ({})", dev.source)
 }
 
+fn append_descriptor_summary(dev: &HidDevice, base: String) -> String {
+    let mut desc = [0u8; 4096];
+    let Ok(len) = dev.get_report_descriptor(&mut desc) else {
+        return base;
+    };
+    match hid_report_battery::summarize_report_descriptor(&desc[..len]) {
+        Some(summary) => format!("{base} ({summary})"),
+        None => base,
+    }
+}
+
 fn compact_probes(probes: Vec<ProbeEntry>) -> Vec<ProbeEntry> {
     let matched_vid_pids: HashSet<(Option<u16>, Option<u16>)> = probes
         .iter()
@@ -265,7 +396,12 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
     let mut infos: Vec<&DeviceInfo> = api.device_list().collect();
     infos.sort_by_key(|i| {
         let logi_deprioritize = i.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID
-            && !logitech_hidpp::supports_hidpp20_long(i.usage_page(), i.usage());
+            && logitech_hidpp::is_hidpp_interface(i.product_id(), i.usage_page(), i.usage())
+            && !logitech_hidpp::supports_hidpp20_long_for_device(
+                i.product_id(),
+                i.usage_page(),
+                i.usage(),
+            );
         let lamzu_deprioritize = i.vendor_id() == lamzu_hid::LAMZU_VID && i.usage_page() != 0xFFA0;
         (logi_deprioritize, lamzu_deprioritize)
     });
@@ -297,7 +433,11 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
 
         // 1. Logitech HID++ (2.0 long + 1.0 short register fallback across Windows collections).
         if info.vendor_id() == logitech_hidpp::LOGITECH_VENDOR_ID
-            && logitech_hidpp::is_hidpp_collection(info.usage_page())
+            && logitech_hidpp::is_hidpp_interface(
+                info.product_id(),
+                info.usage_page(),
+                info.usage(),
+            )
         {
             let pid_prefix = format!("hidpp:{:04x}:", info.product_id());
             let had_existing_for_pid = seen_device_ids
@@ -369,7 +509,11 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
                     break;
                 }
                 VendorPollStatus::Unmatched(detail) => {
-                    probes.push(make_probe(info, ProbeOutcome::UnsupportedProtocol, detail));
+                    probes.push(make_probe(
+                        info,
+                        ProbeOutcome::UnsupportedProtocol,
+                        append_descriptor_summary(&dev, detail),
+                    ));
                     handled_by_vendor = true;
                     break;
                 }
@@ -401,13 +545,19 @@ fn poll_all_hid_with_diagnostics() -> Result<PollOutcome, ProviderError> {
             probes.push(make_probe(
                 info,
                 ProbeOutcome::UnsupportedProtocol,
-                "Openable vendor HID interface without a matching battery protocol",
+                append_descriptor_summary(
+                    &dev,
+                    "Openable vendor HID interface without a matching battery protocol".into(),
+                ),
             ));
         } else if is_hid_gamepad_collection(info.usage_page(), info.usage()) {
             probes.push(make_probe(
                 info,
                 ProbeOutcome::UnsupportedProtocol,
-                "HID gamepad interface without a battery protocol",
+                append_descriptor_summary(
+                    &dev,
+                    "HID gamepad interface without a battery protocol".into(),
+                ),
             ));
         }
     }

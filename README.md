@@ -35,12 +35,12 @@
 <div align="center">
 
 <p><strong>Taskbar widget (Windows)</strong></p>
-<img src="docs/preview-taskbar.png" alt="WattPeek battery widget on the Windows taskbar">
+<img src="docs/preview-taskbar.png" width="648" alt="WattPeek battery widget on the Windows taskbar">
 
 <br><br>
 
 <p><strong>Gaming overlay (Windows)</strong></p>
-<img src="docs/preview-overlay.png" width="460" alt="WattPeek gaming overlay">
+<img src="docs/preview-overlay.png" width="400" alt="WattPeek gaming overlay">
 
 <br><br>
 
@@ -53,8 +53,8 @@
 
 - **Taskbar widget & gaming overlay (Windows)** — transparent battery strip on the taskbar plus a compact overlay over games with corner presets or drag placement.
 - **Resizable HUD & themes** — drag any edge or corner to resize the grid, adjust UI scale, and choose Auto (System) or 10 color themes.
-- **24h / 7d discharge graph** — click any device tile to view battery history, hover for exact readings, and see estimated remaining battery life; right-click hides a device.
-- **Smart tray & notifications** — Raiju icon turns crimson when an active device runs low, keeps track of sleeping devices, and alerts on low battery or full charge.
+- **24h / 7d discharge graph & quick controls** — click any device tile to view battery history, hover for exact readings, and see estimated remaining battery life; right-click to rename, change device type, toggle taskbar/mini-bar visibility, or hide.
+- **Smart tray & notifications** — Raiju icon turns green while charging and crimson when an active device runs low, keeps track of sleeping devices, and alerts on low battery or full charge.
 - **Global hotkey & 1-click updates** — toggle the HUD with `Ctrl+Shift+B` (customizable on Windows) or hide with `Esc`, and update Windows builds in one click from Settings.
 
 > [!NOTE]
@@ -73,7 +73,7 @@
 | Corsair, HyperX & gamepads | Corsair Void / Bragi, HyperX Cloud Flight / II / Alpha, Xbox (XInput / GIP), DualSense / DS4 |
 
 > [!NOTE]
-> **Gamepads**: Xbox controllers over XInput report coarse battery steps (~100 / 70 / 40 / 10%), and DualSense / DS4 report in 10% steps. Wired controllers without a battery do not display a percentage.
+> **Gamepads**: Most third-party gamepads (8BitDo, Flydigi, GameSir, etc.) do not expose battery level to Windows and are unfortunately not supported. Xbox controllers (XInput / GIP) report coarse steps (~100 / 70 / 40 / 10%), and DualSense / DS4 report in 10% steps. Wired controllers without a battery do not display a percentage.
 
 ## Installation
 
@@ -93,7 +93,7 @@
 sudo cp 60-wattpeek-hid.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-**CLI flags**: `--tray` (start in tray), `--toggle` (toggle HUD of running daemon — useful for Linux / Wayland shortcuts), `--diag` (print JSON diagnostics once), `--test-notify` (send a test notification).
+**CLI flags**: `--tray` (start in tray), `--toggle` (toggle HUD of running daemon — useful for Linux / Wayland shortcuts), `--status` (JSON battery summary), `--waybar` (Waybar custom-module JSON), `--polybar` (compact bar text), `--diag` (print JSON diagnostics once), `--test-notify` (send a test notification).
 
 **Build & test from source** (Rust edition 2021):
 

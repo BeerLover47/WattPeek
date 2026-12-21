@@ -17,6 +17,12 @@ use std::sync::Arc;
 use theme::{LayoutStyle, ThemePalette};
 use widgets::{action_pill_button, ButtonColors, SmoothScrollState};
 
+pub(super) struct RenameModalState {
+    pub device_id: String,
+    pub draft: String,
+    pub focus_requested: bool,
+}
+
 pub struct WattPeekApp {
     client: Arc<HudClient>,
     show_settings: bool,
@@ -24,8 +30,10 @@ pub struct WattPeekApp {
     show_diagnostics: bool,
     diag_copied_until: Option<f64>,
     show_close_modal: bool,
+    pub(super) rename_modal: Option<RenameModalState>,
     applied_theme: Option<UiTheme>,
     logo_texture: Option<egui::TextureHandle>,
+    logo_is_light: bool,
     settings_scroll: SmoothScrollState,
     devices_scroll: SmoothScrollState,
     mini_mode: bool,
@@ -107,17 +115,8 @@ impl WattPeekApp {
         cc.egui_ctx.set_zoom_factor(initial_cfg.clamped_ui_scale());
         client.bind_egui_ctx(cc.egui_ctx.clone());
 
-        let logo_texture =
-            eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_64.png"))
-                .ok()
-                .map(|icon| {
-                    let img = egui::ColorImage::from_rgba_unmultiplied(
-                        [icon.width as usize, icon.height as usize],
-                        &icon.rgba,
-                    );
-                    cc.egui_ctx
-                        .load_texture("wattpeek_logo", img, egui::TextureOptions::LINEAR)
-                });
+        let initial_logo_light = ThemePalette::from_theme(initial_resolved).is_light;
+        let logo_texture = Some(load_logo_texture(&cc.egui_ctx, initial_logo_light));
 
         Self {
             client,
@@ -126,8 +125,10 @@ impl WattPeekApp {
             show_diagnostics: false,
             diag_copied_until: None,
             show_close_modal: false,
+            rename_modal: None,
             applied_theme: Some(initial_resolved),
             logo_texture,
+            logo_is_light: initial_logo_light,
             settings_scroll: SmoothScrollState::default(),
             devices_scroll: SmoothScrollState::default(),
             mini_mode: initial_cfg.mini_mode,
@@ -168,7 +169,7 @@ impl WattPeekApp {
     /// hands the drag over to the OS via `BeginResize`. Only active in the full HUD.
     fn handle_frameless_resize(&mut self, ctx: &egui::Context) {
         self.resize_hover = None;
-        if self.mini_mode || self.show_close_modal {
+        if self.mini_mode || self.show_close_modal || self.rename_modal.is_some() {
             return;
         }
         let screen = ctx.screen_rect();
@@ -236,6 +237,12 @@ impl WattPeekApp {
         self.resize_track = Some(track);
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
+}
+
+fn load_logo_texture(ctx: &egui::Context, light_surface: bool) -> egui::TextureHandle {
+    let (rgba, w, h) = crate::tray::render_app_logo_rgba(light_surface);
+    let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+    ctx.load_texture("wattpeek_logo", img, egui::TextureOptions::LINEAR)
 }
 
 fn configure_visuals(ctx: &egui::Context, theme: UiTheme) {
@@ -307,6 +314,8 @@ impl eframe::App for WattPeekApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.recording_hotkey {
                 self.recording_hotkey = false;
+            } else if self.rename_modal.is_some() {
+                self.rename_modal = None;
             } else if self.show_close_modal {
                 self.show_close_modal = false;
             } else if !ctx.wants_keyboard_input() {
@@ -332,6 +341,10 @@ impl eframe::App for WattPeekApp {
         }
 
         let snap = self.client.snapshot();
+        if snap.taskbar_repositioning && (!self.show_settings || self.mini_mode) {
+            self.client
+                .send(crate::ipc::ClientMsg::SetTaskbarReposition(false));
+        }
         let cfg = &snap.config;
         let autostart_enabled = snap.autostart_enabled;
         let resolved_theme = crate::system_theme::resolve_theme(cfg.theme);
@@ -340,6 +353,10 @@ impl eframe::App for WattPeekApp {
 
         if self.applied_theme != Some(resolved_theme) {
             configure_visuals(ctx, resolved_theme);
+            if self.logo_is_light != pal.is_light {
+                self.logo_texture = Some(load_logo_texture(ctx, pal.is_light));
+                self.logo_is_light = pal.is_light;
+            }
             self.applied_theme = Some(resolved_theme);
         }
 
@@ -416,6 +433,7 @@ impl eframe::App for WattPeekApp {
                             style,
                             cfg,
                             autostart_enabled,
+                            snap.taskbar_repositioning,
                             &snap.diagnostics,
                             snap.update.as_ref(),
                             &snap.update_status,
@@ -441,6 +459,9 @@ impl eframe::App for WattPeekApp {
 
         if self.show_close_modal {
             self.render_close_modal(ctx, &pal, style, cfg.language);
+        }
+        if self.rename_modal.is_some() {
+            self.render_rename_modal(ctx, &pal, style, cfg);
         }
 
         // Resize cursor wins over any widget hover cursor set during this frame.

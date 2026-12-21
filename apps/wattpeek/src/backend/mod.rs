@@ -1,6 +1,8 @@
+mod ipc_server;
+
 use crate::ipc::{
-    constant_time_eq, daemon_port_file, generate_ipc_token, write_daemon_endpoint, ClientMsg,
-    ServerMsg, SnapshotDto, UpdateInfo, UpdateStatus,
+    daemon_port_file, generate_ipc_token, write_daemon_endpoint, ServerMsg, SnapshotDto,
+    UpdateInfo, UpdateStatus,
 };
 use battmon_core::{
     AppConfig, BatteryProvider, ChargingState, DeviceAggregator, DeviceBattery, DiagnosticSnapshot,
@@ -17,15 +19,12 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Notify, Semaphore};
+use tokio::sync::{broadcast, Notify};
 use tracing::{debug, info, warn};
 
 const HISTORY_SAVE_THROTTLE_SECS: u64 = 60;
-const IPC_MAX_LINE_BYTES: usize = 64 * 1024;
-const IPC_MAX_CONCURRENT_CLIENTS: usize = 32;
-const IPC_AUTH_TIMEOUT_SECS: u64 = 2;
+const MAX_HISTORY_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 pub struct DaemonBackend {
     config_path: PathBuf,
@@ -42,6 +41,9 @@ pub struct DaemonBackend {
     manual_update_check: AtomicBool,
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     installing_update: AtomicBool,
+    taskbar_repositioning: AtomicBool,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    tray_icon_rect: Mutex<Option<[i32; 4]>>,
     hud_child: Mutex<Option<Child>>,
     ipc_port: Mutex<u16>,
     ipc_token: String,
@@ -62,16 +64,18 @@ pub struct DaemonBackend {
 
 impl DaemonBackend {
     pub fn new() -> Arc<Self> {
-        let base_cfg = dirs::config_dir().unwrap_or_else(std::env::temp_dir);
-        let config_path = base_cfg.join("wattpeek").join("config.json");
-        let history_path = base_cfg.join("wattpeek").join("history.json");
-        let bazelevs_path = base_cfg.join("bazelevs").join("config.json");
-        if bazelevs_path.exists() {
-            if let Some(parent) = config_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+        let data_dir = crate::ipc::app_data_dir();
+        let config_path = data_dir.join("config.json");
+        let history_path = data_dir.join("history.json");
+        if let Some(base_cfg) = dirs::config_dir() {
+            let bazelevs_path = base_cfg.join("bazelevs").join("config.json");
+            if bazelevs_path.exists() {
+                if let Some(parent) = config_path.parent() {
+                    let _ = crate::ipc::ensure_private_dir(parent);
+                }
+                let _ = std::fs::copy(&bazelevs_path, &config_path);
+                let _ = std::fs::remove_file(&bazelevs_path);
             }
-            let _ = std::fs::copy(&bazelevs_path, &config_path);
-            let _ = std::fs::remove_file(&bazelevs_path);
         }
         let config = AppConfig::load_or_default(&config_path);
         let mut aggregator = DeviceAggregator::new();
@@ -79,18 +83,25 @@ impl DaemonBackend {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        if let Ok(raw) = std::fs::read_to_string(&history_path) {
-            match serde_json::from_str::<HashMap<String, Vec<(u64, u8)>>>(&raw) {
-                Ok(data) => {
-                    aggregator.import_history(data, now_epoch);
-                }
-                Err(err) => {
-                    warn!(
-                        "Ignoring corrupt history file {}: {err}",
-                        history_path.display()
-                    );
+        let history_size_ok = std::fs::metadata(&history_path)
+            .map(|m| m.len() <= MAX_HISTORY_FILE_BYTES)
+            .unwrap_or(false);
+        if history_size_ok {
+            if let Ok(raw) = std::fs::read_to_string(&history_path) {
+                match serde_json::from_str::<HashMap<String, Vec<(u64, u8)>>>(&raw) {
+                    Ok(data) => {
+                        aggregator.import_history(data, now_epoch);
+                    }
+                    Err(err) => {
+                        warn!(
+                            "Ignoring corrupt history file {}: {err}",
+                            history_path.display()
+                        );
+                    }
                 }
             }
+        } else if history_path.exists() {
+            warn!("Ignoring oversized history file {}", history_path.display());
         }
         let initial_histories = aggregator.history_snapshot();
         let (server_tx, _) = broadcast::channel(32);
@@ -109,6 +120,8 @@ impl DaemonBackend {
             update_status: RwLock::new(UpdateStatus::Idle),
             manual_update_check: AtomicBool::new(false),
             installing_update: AtomicBool::new(false),
+            taskbar_repositioning: AtomicBool::new(false),
+            tray_icon_rect: Mutex::new(None),
             hud_child: Mutex::new(None),
             ipc_port: Mutex::new(0),
             ipc_token: generate_ipc_token(),
@@ -145,7 +158,69 @@ impl DaemonBackend {
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_default(),
+            taskbar_repositioning: self.is_taskbar_repositioning(),
         }
+    }
+
+    pub fn is_taskbar_repositioning(&self) -> bool {
+        if !self.taskbar_repositioning.load(Ordering::Relaxed) {
+            return false;
+        }
+        let cfg = self.config_snapshot();
+        let valid = cfg.taskbar_widget
+            && cfg.taskbar_position == battmon_core::TaskbarPosition::Custom
+            && !cfg.mini_mode
+            && self.is_hud_open();
+        if !valid {
+            self.taskbar_repositioning.store(false, Ordering::Relaxed);
+        }
+        valid
+    }
+
+    pub fn set_taskbar_repositioning(&self, active: bool) {
+        let next = if active {
+            let cfg = self.config_snapshot();
+            cfg.taskbar_widget
+                && cfg.taskbar_position == battmon_core::TaskbarPosition::Custom
+                && !cfg.mini_mode
+                && self.is_hud_open()
+        } else {
+            false
+        };
+        let prev = self.taskbar_repositioning.swap(next, Ordering::Relaxed);
+        if prev != next {
+            self.tray_wake.notify_waiters();
+            let _ = self
+                .server_tx
+                .send(ServerMsg::Snapshot(Box::new(self.snapshot())));
+        }
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn set_tray_icon_rect(&self, rect: Option<[i32; 4]>) {
+        let changed = if let Ok(mut guard) = self.tray_icon_rect.lock() {
+            if *guard != rect {
+                *guard = rect;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if changed {
+            self.tray_wake.notify_waiters();
+        }
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn tray_icon_rect(&self) -> Option<[i32; 4]> {
+        self.tray_icon_rect.lock().ok().and_then(|g| *g)
+    }
+
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn wake_tray(&self) {
+        self.tray_wake.notify_waiters();
     }
 
     pub fn set_update_state(&self, info: Option<UpdateInfo>, status: UpdateStatus) {
@@ -178,12 +253,12 @@ impl DaemonBackend {
         self.manual_update_check.swap(false, Ordering::Relaxed)
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub fn try_begin_update_install(&self) -> bool {
         !self.installing_update.swap(true, Ordering::SeqCst)
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub fn finish_update_install(&self) {
         self.installing_update.store(false, Ordering::SeqCst);
     }
@@ -208,7 +283,10 @@ impl DaemonBackend {
                     || g.critical_threshold != clean.critical_threshold
                     || g.notifications_enabled != clean.notifications_enabled
                     || g.notify_full_charge != clean.notify_full_charge
-                    || g.hidden_devices != clean.hidden_devices;
+                    || g.hidden_devices != clean.hidden_devices
+                    || g.device_aliases != clean.device_aliases
+                    || g.device_categories != clean.device_categories
+                    || g.hidden_in_widgets != clean.hidden_in_widgets;
                 (
                     demo,
                     g.hotkey != clean.hotkey || g.hotkey_enabled != clean.hotkey_enabled,
@@ -220,6 +298,12 @@ impl DaemonBackend {
             .unwrap_or((false, false, false, false, true));
         if let Ok(mut guard) = self.config.write() {
             *guard = clean.clone();
+        }
+        if !clean.taskbar_widget
+            || clean.taskbar_position != battmon_core::TaskbarPosition::Custom
+            || clean.mini_mode
+        {
+            self.taskbar_repositioning.store(false, Ordering::Relaxed);
         }
         if check_updates_changed {
             if clean.check_updates {
@@ -362,6 +446,7 @@ impl DaemonBackend {
 
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn show_overlay(&self) {
+        self.taskbar_repositioning.store(false, Ordering::Relaxed);
         if !self.config_snapshot().mini_mode {
             self.update_config(|c| c.mini_mode = true);
         }
@@ -377,6 +462,7 @@ impl DaemonBackend {
     }
 
     pub fn hide_hud(&self) {
+        self.taskbar_repositioning.store(false, Ordering::Relaxed);
         let _ = self.server_tx.send(ServerMsg::CloseHud);
         if let Ok(mut guard) = self.hud_child.lock() {
             if let Some(mut child) = guard.take() {
@@ -674,6 +760,7 @@ impl DaemonBackend {
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_default(),
+            taskbar_repositioning: self.is_taskbar_repositioning(),
         };
         let _ = self
             .server_tx
@@ -729,174 +816,6 @@ impl DaemonBackend {
             }
         });
 
-        // IPC accept loop with bounded concurrent client limit.
-        let ipc_slots = Arc::new(Semaphore::new(IPC_MAX_CONCURRENT_CLIENTS));
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                continue;
-            };
-            let Ok(permit) = ipc_slots.clone().try_acquire_owned() else {
-                warn!("Rejecting IPC connection: too many concurrent clients");
-                drop(stream);
-                continue;
-            };
-            let b = self.clone();
-            tokio::spawn(async move {
-                Self::handle_ipc_client(b, stream).await;
-                drop(permit);
-            });
-        }
-    }
-
-    /// Reads one LF-terminated UTF-8 line capped at `max_bytes` so a rogue client
-    /// cannot exhaust memory by streaming megabytes without a newline.
-    async fn read_capped_line<R: tokio::io::AsyncBufRead + Unpin>(
-        reader: &mut R,
-        max_bytes: usize,
-    ) -> Result<Option<String>, ()> {
-        let mut buf = Vec::new();
-        loop {
-            let available = reader.fill_buf().await.map_err(|_| ())?;
-            if available.is_empty() {
-                if buf.is_empty() {
-                    return Ok(None);
-                }
-                break;
-            }
-            if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
-                let to_take = nl_pos + 1;
-                if buf.len() + to_take > max_bytes {
-                    return Err(());
-                }
-                buf.extend_from_slice(&available[..nl_pos]);
-                reader.consume(to_take);
-                break;
-            }
-            let len = available.len();
-            if buf.len() + len > max_bytes {
-                return Err(());
-            }
-            buf.extend_from_slice(available);
-            reader.consume(len);
-        }
-        if buf.last() == Some(&b'\r') {
-            buf.pop();
-        }
-        String::from_utf8(buf).map(Some).map_err(|_| ())
-    }
-
-    async fn handle_ipc_client(backend: Arc<Self>, stream: tokio::net::TcpStream) {
-        let (read_half, mut write_half) = stream.into_split();
-        let mut reader = BufReader::new(read_half);
-
-        // Require the very first line within 2s to authenticate with our session token.
-        // Rejects cross-protocol HTTP requests (e.g. browser CSRF) and unauthorized local clients immediately.
-        let auth_line = match tokio::time::timeout(
-            std::time::Duration::from_secs(IPC_AUTH_TIMEOUT_SECS),
-            Self::read_capped_line(&mut reader, IPC_MAX_LINE_BYTES),
-        )
-        .await
-        {
-            Ok(Ok(Some(line))) => line,
-            _ => return,
-        };
-        let authorized = match serde_json::from_str::<ClientMsg>(&auth_line) {
-            Ok(ClientMsg::Auth(token)) => {
-                constant_time_eq(token.as_bytes(), backend.ipc_token.as_bytes())
-            }
-            _ => false,
-        };
-        if !authorized {
-            warn!("Rejected unauthorized IPC connection");
-            return;
-        }
-        if let Ok(ack) = serde_json::to_string(&ServerMsg::AuthOk) {
-            if write_half.write_all(ack.as_bytes()).await.is_err()
-                || write_half.write_all(b"\n").await.is_err()
-                || write_half.flush().await.is_err()
-            {
-                return;
-            }
-        }
-
-        let mut rx = backend.server_tx.subscribe();
-
-        let (tx_out, mut rx_out) = tokio::sync::mpsc::unbounded_channel::<ServerMsg>();
-        let writer_task = tokio::spawn(async move {
-            while let Some(msg) = rx_out.recv().await {
-                if let Ok(json) = serde_json::to_string(&msg) {
-                    if write_half.write_all(json.as_bytes()).await.is_err()
-                        || write_half.write_all(b"\n").await.is_err()
-                        || write_half.flush().await.is_err()
-                    {
-                        break;
-                    }
-                }
-            }
-        });
-
-        let fwd_tx = tx_out.clone();
-        let broadcast_task = tokio::spawn(async move {
-            while let Ok(msg) = rx.recv().await {
-                if fwd_tx.send(msg).is_err() {
-                    break;
-                }
-            }
-        });
-
-        while let Ok(Some(line)) = Self::read_capped_line(&mut reader, IPC_MAX_LINE_BYTES).await {
-            let Ok(cmd) = serde_json::from_str::<ClientMsg>(&line) else {
-                warn!("Closing IPC connection after malformed message");
-                break;
-            };
-            match cmd {
-                ClientMsg::Auth(_) => {}
-                ClientMsg::Subscribe => {
-                    let _ = tx_out.send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
-                }
-                ClientMsg::ShowHud => backend.show_hud(),
-                ClientMsg::ToggleHud => backend.toggle_hud(),
-                ClientMsg::UpdateConfig(cfg) => backend.set_config(cfg),
-                ClientMsg::SetAutostart(enable) => {
-                    if let Err(err) = crate::autostart::set_enabled(enable) {
-                        warn!("Failed to update autostart: {err}");
-                    }
-                    let _ = tx_out.send(ServerMsg::Snapshot(Box::new(backend.snapshot())));
-                }
-                ClientMsg::RefreshNow => backend.trigger_refresh(),
-                ClientMsg::CheckUpdatesNow => backend.trigger_manual_update_check(),
-                ClientMsg::InstallUpdate => crate::updater::spawn_install_update(backend.clone()),
-                ClientMsg::HideToTray => backend.hide_hud(),
-                ClientMsg::QuitAll => backend.quit_all(),
-            }
-        }
-
-        broadcast_task.abort();
-        writer_task.abort();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::DaemonBackend;
-
-    #[tokio::test]
-    async fn read_capped_line_accepts_normal_and_rejects_oversized() {
-        let mut cursor = std::io::Cursor::new(b"hello\nworld\r\n".as_slice());
-        assert_eq!(
-            DaemonBackend::read_capped_line(&mut cursor, 32).await,
-            Ok(Some("hello".to_string()))
-        );
-        assert_eq!(
-            DaemonBackend::read_capped_line(&mut cursor, 32).await,
-            Ok(Some("world".to_string()))
-        );
-        assert_eq!(
-            DaemonBackend::read_capped_line(&mut cursor, 32).await,
-            Ok(None)
-        );
-
-        let mut big = std::io::Cursor::new(b"0123456789abcdef\n".as_slice());
-        assert_eq!(DaemonBackend::read_capped_line(&mut big, 8).await, Err(()));
+        self.serve_ipc_loop(listener).await;
     }
 }
