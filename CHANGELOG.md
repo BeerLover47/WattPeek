@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.2.0] - 2026-12-21
+
+### Added
+- **4 Adaptive Windows Taskbar Widget Styles** — `Bars`, `Rings`, `Compact`, and `Minimal` modes adapting to horizontal, vertical, standard, and small Windows taskbars, supporting up to 8 devices with a `+N` overflow badge and a `Move` / `Lock` custom positioning flow clamped safely before the system tray.
+- **Charging Tray State & Transparent Raiju Icons** — the Raiju icon now turns emerald green while any device is charging (joining cyan normal and crimson low-battery states), and app/HUD/tray icons now have transparent backgrounds so they blend cleanly on both light and dark themes.
+- **Per-Device Customization Menu** — right-click any device card in the HUD to rename it, override its category icon, toggle visibility in the taskbar/mini-bar widgets, or hide the device.
+- **Expanded Wireless Peripheral Support (~60+ devices)** — added HID battery protocols for SteelSeries (Arctis Nova / Prime / Aerox), Corsair (Bragi & Void headsets/mice), HyperX Cloud/Pulsefire, ASUS ROG, Airoha-based headsets (JBL, Jabra, Poly, Alienware, Fractal), and additional OEM 2.4G dongles and controllers.
+- **Linux Enhancements** — GNOME global hotkey support (`gsettings`), CLI status output flags (`--status`, `--waybar`, `--polybar`), vendor-filtered `udev`/hidraw permission diagnostics, and 1-click verified `.deb` self-updates via `/usr/bin/pkexec`.
+
+### Changed
+- **Unified 3-Color Raiju Palette** — harmonized teal (normal), emerald green (charging), and crimson red (low) indicators across the tray, taskbar widget, mini-bar overlay, and HUD.
+- **Settings & README Refresh** — split `Hotkey` and `Updates` into dedicated Settings sections with a one-click `wattpeek --toggle` Copy button, removed the `Left` taskbar preset (legacy configs auto-migrate to `Near tray`), refreshed README previews (2× Retina HUD/taskbar/overlay + 3-state Raiju header), and clarified gamepad battery limitations.
+- **Modular App Architecture** — split the main `wattpeek` crate into focused `backend/`, `taskbar_widget/`, `ui/`, and `updater/` modules.
+
+### Fixed
+- **Linux Tray & Notifications** — fixed StatusNotifier tray startup races (`assume_sni_available` + exponential backoff retry) and added `wattpeek` icon and desktop-entry hints to Linux notifications.
+- **Taskbar Orientation Flip** — prevented widget overlap/misalignment when switching quickly between horizontal and vertical Windows taskbars.
+
+### Security
+- **Win32 & Memory Safety** — enforced `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` and `LoadLibraryExW` with proper `FreeLibrary` (CWE-427), eliminated potential re-entrant `&mut` aliasing in `wnd_proc` via `RefCell`, and added GDI/RECT bounds checks.
+- **IPC, Diagnostics & Linux Updater Hardening** — capped synchronous IPC line reads (`read_capped_line_sync`), redacted Bluetooth MAC addresses in diagnostic exports, hardened Linux `.deb` self-update with absolute paths (`/usr/bin/pkexec`, `/usr/bin/dpkg -i --`, `/bin/sh`), `!<arch>\n` magic verification, HTTPS redirect checks, and `SHA256SUMS.txt` validation, and removed `curl | sudo` suggestions from the udev helper.
+
 ## [v1.1.1] - 2026-12-20
 
 ### Security

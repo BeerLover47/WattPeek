@@ -3,7 +3,7 @@
 ; so 1-click in-app updates keep working cleanly.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.1"
+  #define MyAppVersion "1.2.0"
 #endif
 
 #define MyAppName "WattPeek"
