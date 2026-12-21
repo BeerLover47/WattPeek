@@ -13,7 +13,7 @@ mod render;
 mod platform {
     use super::layout::{
         axis_to_custom_ratio, classify_layout, compute_widget_pos, custom_axis_bounds,
-        effective_notify_rect, LayoutMode, TaskbarGeometry, TaskbarOrientation,
+        effective_notify_rect, max_widget_span, LayoutMode, TaskbarGeometry, TaskbarOrientation,
     };
     use super::render::{render_and_present, RenderParams};
     use super::*;
@@ -47,7 +47,7 @@ mod platform {
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const TIMER_ID: usize = 1;
     const TIMER_INTERVAL_MS: u32 = 400;
-    const MAX_WIDGET_DEVICES: usize = 4;
+    const MAX_WIDGET_DEVICES: usize = 8;
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub(super) struct WidgetItem {
@@ -59,22 +59,23 @@ mod platform {
     pub(super) fn collect_widget_items(
         devices: &[DeviceBattery],
         hidden_in_widgets: &std::collections::HashSet<String>,
-    ) -> Vec<WidgetItem> {
-        devices
-            .iter()
-            .filter(|d| {
-                !d.hidden
-                    && !d.sleeping
-                    && d.percent.is_some()
-                    && !hidden_in_widgets.contains(&d.id)
-            })
-            .take(MAX_WIDGET_DEVICES)
-            .map(|d| WidgetItem {
-                category: d.category,
-                percent: d.percent.map(|p| p.min(100)),
-                charging: d.charging,
-            })
-            .collect()
+    ) -> (Vec<WidgetItem>, usize) {
+        let mut items = Vec::with_capacity(MAX_WIDGET_DEVICES);
+        let mut overflow = 0usize;
+        for d in devices.iter().filter(|d| {
+            !d.hidden && !d.sleeping && d.percent.is_some() && !hidden_in_widgets.contains(&d.id)
+        }) {
+            if items.len() < MAX_WIDGET_DEVICES {
+                items.push(WidgetItem {
+                    category: d.category,
+                    percent: d.percent.map(|p| p.min(100)),
+                    charging: d.charging,
+                });
+            } else {
+                overflow = overflow.saturating_add(1);
+            }
+        }
+        (items, overflow)
     }
 
     pub(super) fn format_item_percent(percent: Option<u8>) -> String {
@@ -230,15 +231,15 @@ mod platform {
             let scale = (dpi as f32 / 96.0).clamp(1.0, 3.0);
             let notify_rect =
                 effective_notify_rect(&tray_rect, &notify_rect, tray_icon_rect, orientation, scale);
-            let left_available = orientation == TaskbarOrientation::Horizontal
-                && crate::system_theme::is_taskbar_left_available();
+            let icons_centered = orientation == TaskbarOrientation::Horizontal
+                && crate::system_theme::is_taskbar_centered();
 
             Some(TaskbarGeometry {
                 tray_rect,
                 notify_rect,
                 dpi,
                 orientation,
-                left_available,
+                icons_centered,
             })
         }
     }
@@ -247,6 +248,8 @@ mod platform {
         backend: Arc<DaemonBackend>,
         visible: bool,
         last_items: Vec<WidgetItem>,
+        last_overflow: usize,
+        last_max_span: i32,
         last_light: bool,
         last_dpi: u32,
         last_style: TaskbarStyle,
@@ -278,6 +281,8 @@ mod platform {
                 backend,
                 visible: false,
                 last_items: Vec::new(),
+                last_overflow: 0,
+                last_max_span: 0,
                 last_light: false,
                 last_dpi: 0,
                 last_style: TaskbarStyle::MicroBar,
@@ -326,7 +331,8 @@ mod platform {
                 return;
             }
 
-            let items = collect_widget_items(&snap.devices, &snap.config.hidden_in_widgets);
+            let (items, overflow_count) =
+                collect_widget_items(&snap.devices, &snap.config.hidden_in_widgets);
             if items.is_empty() {
                 // Grace period (~1.2s) before hiding so transient empty states never flicker.
                 let since = *self.empty_since.get_or_insert_with(std::time::Instant::now);
@@ -360,10 +366,13 @@ mod platform {
             let style = snap.config.taskbar_style;
             let layout_mode = classify_layout(&geom);
             let tray_thickness = geom.thickness();
+            let max_span = max_widget_span(&geom);
             let repositioning = self.backend.is_taskbar_repositioning();
 
             let content_changed = !self.visible
                 || self.last_items != items
+                || self.last_overflow != overflow_count
+                || self.last_max_span != max_span
                 || self.last_light != light_theme
                 || self.last_dpi != geom.dpi
                 || self.last_style != style
@@ -377,6 +386,7 @@ mod platform {
             if content_changed {
                 let params = RenderParams {
                     items: &items,
+                    overflow_count,
                     geom: &geom,
                     style,
                     light_theme,
@@ -390,6 +400,8 @@ mod platform {
                 if let Some(rect) = render_and_present(hwnd, &params) {
                     self.visible = true;
                     self.last_items = items;
+                    self.last_overflow = overflow_count;
+                    self.last_max_span = max_span;
                     self.last_light = light_theme;
                     self.last_dpi = geom.dpi;
                     self.last_style = style;
@@ -811,9 +823,9 @@ mod tests {
     }
 
     #[test]
-    fn filters_active_devices_and_caps_at_four() {
+    fn filters_active_devices_and_caps_at_eight_with_overflow() {
         let devs = vec![
-            make_dev("h", DeviceCategory::Headphones, Some(72), false, false),
+            make_dev("d1", DeviceCategory::Headphones, Some(15), false, false),
             make_dev("hidden", DeviceCategory::Mouse, Some(50), true, false),
             make_dev("sleep", DeviceCategory::Keyboard, Some(40), false, true),
             make_dev(
@@ -823,21 +835,26 @@ mod tests {
                 false,
                 false,
             ),
-            make_dev("m", DeviceCategory::Mouse, Some(71), false, false),
+            make_dev("d2", DeviceCategory::Mouse, Some(22), false, false),
             make_dev("wired", DeviceCategory::Gamepad, None, false, false),
-            make_dev("k", DeviceCategory::Keyboard, Some(88), false, false),
-            make_dev("g", DeviceCategory::Gamepad, Some(64), false, false),
-            make_dev("extra", DeviceCategory::Earbuds, Some(99), false, false),
+            make_dev("d3", DeviceCategory::Keyboard, Some(34), false, false),
+            make_dev("d4", DeviceCategory::Gamepad, Some(45), false, false),
+            make_dev("d5", DeviceCategory::Earbuds, Some(56), false, false),
+            make_dev("d6", DeviceCategory::Headphones, Some(67), false, false),
+            make_dev("d7", DeviceCategory::Mouse, Some(78), false, false),
+            make_dev("d8", DeviceCategory::Keyboard, Some(89), false, false),
+            make_dev("d9", DeviceCategory::Gamepad, Some(95), false, false),
+            make_dev("d10", DeviceCategory::Earbuds, Some(100), false, false),
         ];
         let mut hidden_in_widgets = std::collections::HashSet::new();
         hidden_in_widgets.insert("widget_hidden".to_string());
 
-        let items = collect_widget_items(&devs, &hidden_in_widgets);
-        assert_eq!(items.len(), 4);
-        assert_eq!(items[0].percent, Some(72));
-        assert_eq!(items[1].percent, Some(71));
-        assert_eq!(items[2].percent, Some(88));
-        assert_eq!(items[3].percent, Some(64));
+        let (items, overflow) = collect_widget_items(&devs, &hidden_in_widgets);
+        assert_eq!(items.len(), 8);
+        assert_eq!(overflow, 2);
+        assert_eq!(items[0].percent, Some(15));
+        assert_eq!(items[1].percent, Some(22));
+        assert_eq!(items[7].percent, Some(89));
         assert!(items.iter().all(|i| i.category != DeviceCategory::Stylus));
         assert!(items.iter().all(|i| i.percent.is_some()));
     }

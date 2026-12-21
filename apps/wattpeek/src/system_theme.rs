@@ -83,10 +83,10 @@ fn taskbar_alignment_setting() -> Option<u32> {
     )
 }
 
-/// Returns `true` only when the Windows taskbar is horizontal and icons are centered
-/// (so the far-left edge of the taskbar is actually free for the "Left" widget preset).
+/// Returns `true` when the Windows taskbar is horizontal and icons are centered
+/// (used by `max_widget_span` to keep horizontal widgets clear of centered taskbar icons).
 #[cfg(target_os = "windows")]
-pub fn is_taskbar_left_available() -> bool {
+pub fn is_taskbar_centered() -> bool {
     const CHECK_TTL: Duration = Duration::from_secs(1);
     static CACHE: OnceLock<Mutex<(Instant, bool)>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new((Instant::now() - CHECK_TTL, true)));
@@ -94,15 +94,15 @@ pub fn is_taskbar_left_available() -> bool {
         if guard.0.elapsed() < CHECK_TTL {
             return guard.1;
         }
-        let detected = detect_taskbar_left_available_uncached();
+        let detected = detect_taskbar_centered_uncached();
         *guard = (Instant::now(), detected);
         return detected;
     }
-    detect_taskbar_left_available_uncached()
+    detect_taskbar_centered_uncached()
 }
 
 #[cfg(target_os = "windows")]
-fn detect_taskbar_left_available_uncached() -> bool {
+fn detect_taskbar_centered_uncached() -> bool {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowRect};

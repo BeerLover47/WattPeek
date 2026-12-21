@@ -328,88 +328,38 @@ impl WattPeekApp {
                         }
                         ui.label(pos_hdr);
 
-                        let show_left = crate::system_theme::is_taskbar_left_available();
-                        if show_left {
-                            ui.columns(3, |cols| {
-                                let options = [
-                                    (TaskbarPosition::Left, i18n::taskbar_pos_left(lang)),
-                                    (TaskbarPosition::NearTray, i18n::taskbar_pos_near_tray(lang)),
-                                    (TaskbarPosition::Custom, i18n::taskbar_pos_custom(lang)),
-                                ];
-                                for (idx, (pos, label)) in options.into_iter().enumerate() {
-                                    let selected = cfg.taskbar_position == pos;
-                                    let colors = if selected {
-                                        ButtonColors::primary(pal)
-                                    } else {
-                                        ButtonColors::neutral(pal)
-                                    };
-                                    let w = cols[idx].available_width();
-                                    if action_pill_button(
-                                        &mut cols[idx],
-                                        style,
-                                        label,
-                                        colors,
-                                        Some(w),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.client.update_config(|c| {
-                                            if pos == TaskbarPosition::Custom
-                                                && c.taskbar_custom_x.is_none()
-                                            {
-                                                c.taskbar_custom_x = Some(
-                                                    if c.taskbar_position == TaskbarPosition::Left {
-                                                        0.0
-                                                    } else {
-                                                        1.0
-                                                    },
-                                                );
-                                            }
-                                            c.taskbar_position = pos;
-                                        });
+                        ui.columns(2, |cols| {
+                            let options = [
+                                (TaskbarPosition::NearTray, i18n::taskbar_pos_near_tray(lang)),
+                                (TaskbarPosition::Custom, i18n::taskbar_pos_custom(lang)),
+                            ];
+                            for (idx, (pos, label)) in options.into_iter().enumerate() {
+                                let selected = match pos {
+                                    TaskbarPosition::NearTray => {
+                                        cfg.taskbar_position != TaskbarPosition::Custom
                                     }
-                                }
-                            });
-                        } else {
-                            ui.columns(2, |cols| {
-                                let options = [
-                                    (TaskbarPosition::NearTray, i18n::taskbar_pos_near_tray(lang)),
-                                    (TaskbarPosition::Custom, i18n::taskbar_pos_custom(lang)),
-                                ];
-                                for (idx, (pos, label)) in options.into_iter().enumerate() {
-                                    let selected = match pos {
-                                        TaskbarPosition::NearTray => {
-                                            cfg.taskbar_position != TaskbarPosition::Custom
+                                    _ => cfg.taskbar_position == pos,
+                                };
+                                let colors = if selected {
+                                    ButtonColors::primary(pal)
+                                } else {
+                                    ButtonColors::neutral(pal)
+                                };
+                                let w = cols[idx].available_width();
+                                if action_pill_button(&mut cols[idx], style, label, colors, Some(w))
+                                    .clicked()
+                                {
+                                    self.client.update_config(|c| {
+                                        if pos == TaskbarPosition::Custom
+                                            && c.taskbar_custom_x.is_none()
+                                        {
+                                            c.taskbar_custom_x = Some(1.0);
                                         }
-                                        _ => cfg.taskbar_position == pos,
-                                    };
-                                    let colors = if selected {
-                                        ButtonColors::primary(pal)
-                                    } else {
-                                        ButtonColors::neutral(pal)
-                                    };
-                                    let w = cols[idx].available_width();
-                                    if action_pill_button(
-                                        &mut cols[idx],
-                                        style,
-                                        label,
-                                        colors,
-                                        Some(w),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.client.update_config(|c| {
-                                            if pos == TaskbarPosition::Custom
-                                                && c.taskbar_custom_x.is_none()
-                                            {
-                                                c.taskbar_custom_x = Some(1.0);
-                                            }
-                                            c.taskbar_position = pos;
-                                        });
-                                    }
+                                        c.taskbar_position = pos;
+                                    });
                                 }
-                            });
-                        }
+                            }
+                        });
 
                         if cfg.taskbar_position == TaskbarPosition::Custom {
                             let (btn_label, btn_colors) = if taskbar_repositioning {

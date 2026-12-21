@@ -115,11 +115,6 @@ pub fn taskbar_widget_label(lang: UiLanguage) -> &'static str {
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub fn taskbar_pos_left(lang: UiLanguage) -> &'static str {
-    tr(lang, "Left", "Слева")
-}
-
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn taskbar_pos_near_tray(lang: UiLanguage) -> &'static str {
     tr(lang, "Near tray", "У трея")
 }

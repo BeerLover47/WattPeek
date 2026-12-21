@@ -21,8 +21,8 @@ pub(super) struct TaskbarGeometry {
     pub notify_rect: RECT,
     pub dpi: u32,
     pub orientation: TaskbarOrientation,
-    /// `true` only on horizontal taskbars with centered icons (where the far-left edge is free).
-    pub left_available: bool,
+    /// `true` on horizontal taskbars with centered icons (used to size horizontal span budget).
+    pub icons_centered: bool,
 }
 
 impl TaskbarGeometry {
@@ -115,6 +115,95 @@ pub(super) fn classify_layout(geom: &TaskbarGeometry) -> LayoutMode {
     }
 }
 
+pub(super) fn max_widget_span(geom: &TaskbarGeometry) -> i32 {
+    let scale = geom.scale();
+    match geom.orientation {
+        TaskbarOrientation::Horizontal => {
+            let avail = geom
+                .notify_rect
+                .left
+                .saturating_sub(geom.tray_rect.left)
+                .max(0);
+            let ratio = if geom.icons_centered { 0.38 } else { 0.50 };
+            let cap = avail.saturating_sub((16.0 * scale).round() as i32).max(36);
+            ((avail as f32 * ratio).round() as i32)
+                .max((220.0 * scale).round() as i32)
+                .min(cap)
+        }
+        TaskbarOrientation::Vertical => {
+            let avail = geom
+                .notify_rect
+                .top
+                .saturating_sub(geom.tray_rect.top)
+                .max(0);
+            let cap = avail.saturating_sub((16.0 * scale).round() as i32).max(32);
+            ((avail as f32 * 0.45).round() as i32)
+                .max((120.0 * scale).round() as i32)
+                .min(cap)
+        }
+    }
+}
+
+/// Computes `(visible_count, total_overflow)` so rendered slots (plus optional `+N` badge)
+/// stay within `max_span`, while always keeping at least one visible item when `slot_sizes`
+/// is non-empty.
+pub(super) fn fit_visible_count(
+    slot_sizes: &[i32],
+    item_gap: i32,
+    pad_both: i32,
+    max_span: i32,
+    base_overflow: usize,
+    badge_size: i32,
+) -> (usize, usize) {
+    let n = slot_sizes.len();
+    if n == 0 {
+        return (0, base_overflow);
+    }
+    let item_gap = item_gap.max(0);
+    let pad_both = pad_both.max(0);
+    let badge_size = badge_size.max(0);
+
+    let mut total = pad_both;
+    for (i, &sz) in slot_sizes.iter().enumerate() {
+        total = total.saturating_add(sz.max(0));
+        if i + 1 < n {
+            total = total.saturating_add(item_gap);
+        }
+    }
+    let all_need = if base_overflow > 0 {
+        total.saturating_add(item_gap).saturating_add(badge_size)
+    } else {
+        total
+    };
+    if all_need <= max_span {
+        return (n, base_overflow);
+    }
+
+    let mut best_k = 1usize;
+    let mut acc = pad_both;
+    for (i, &sz) in slot_sizes.iter().enumerate() {
+        let k = i + 1;
+        if i > 0 {
+            acc = acc.saturating_add(item_gap);
+        }
+        acc = acc.saturating_add(sz.max(0));
+        let overflow = base_overflow.saturating_add(n.saturating_sub(k));
+        let needed = if overflow > 0 {
+            acc.saturating_add(item_gap).saturating_add(badge_size)
+        } else {
+            acc
+        };
+        if needed <= max_span {
+            best_k = k;
+        } else {
+            break;
+        }
+    }
+
+    let total_overflow = base_overflow.saturating_add(n.saturating_sub(best_k));
+    (best_k, total_overflow)
+}
+
 pub(super) fn custom_axis_bounds(
     geom: &TaskbarGeometry,
     widget_w: i32,
@@ -156,21 +245,11 @@ pub(super) fn compute_widget_pos(
     match geom.orientation {
         TaskbarOrientation::Horizontal => {
             let raw_x = match pos {
-                TaskbarPosition::NearTray => geom
+                TaskbarPosition::NearTray | TaskbarPosition::Left => geom
                     .notify_rect
                     .left
                     .saturating_sub(widget_w)
                     .saturating_sub((6.0 * scale) as i32),
-                TaskbarPosition::Left => {
-                    if geom.left_available {
-                        geom.tray_rect.left.saturating_add((12.0 * scale) as i32)
-                    } else {
-                        geom.notify_rect
-                            .left
-                            .saturating_sub(widget_w)
-                            .saturating_sub((6.0 * scale) as i32)
-                    }
-                }
                 TaskbarPosition::Custom => {
                     let (min_x, max_x) = custom_axis_bounds(geom, widget_w, widget_h);
                     let ratio = custom_ratio.unwrap_or(0.5).clamp(0.0, 1.0);
@@ -225,7 +304,7 @@ mod tests {
             },
             dpi,
             orientation: TaskbarOrientation::Horizontal,
-            left_available: true,
+            icons_centered: true,
         }
     }
 
@@ -250,7 +329,7 @@ mod tests {
             },
             dpi,
             orientation: TaskbarOrientation::Vertical,
-            left_available: false,
+            icons_centered: false,
         }
     }
 
@@ -325,9 +404,10 @@ mod tests {
             compute_widget_pos(&geom, w, h, TaskbarPosition::NearTray, None),
             (1494, 1038)
         );
+        // Legacy Left preset resolves identically to NearTray.
         assert_eq!(
             compute_widget_pos(&geom, w, h, TaskbarPosition::Left, None),
-            (12, 1038)
+            (1494, 1038)
         );
 
         let (min_x, max_x) = custom_axis_bounds(&geom, w, h);
@@ -436,27 +516,118 @@ mod tests {
     }
 
     #[test]
-    fn left_preset_falls_back_to_near_tray_when_left_edge_is_occupied() {
-        // Centered Win 11 horizontal taskbar: Left stays at far left (12px).
+    fn legacy_left_preset_always_maps_to_near_tray_across_all_layouts() {
+        // Centered Win 11 horizontal taskbar: legacy Left resolves to NearTray (1494px).
         let centered = horiz_geom(48, 96);
         assert_eq!(
             compute_widget_pos(&centered, 120, 36, TaskbarPosition::Left, None),
-            (12, 1038)
+            (1494, 1038)
         );
 
-        // Left-aligned horizontal taskbar: Left cleanly falls back to NearTray (1494px).
+        // Left-aligned horizontal taskbar: legacy Left resolves to NearTray (1494px).
         let mut left_aligned = horiz_geom(48, 96);
-        left_aligned.left_available = false;
+        left_aligned.icons_centered = false;
         assert_eq!(
             compute_widget_pos(&left_aligned, 120, 36, TaskbarPosition::Left, None),
             (1494, 1038)
         );
 
-        // Vertical taskbar: Left cleanly falls back to NearTray above TrayNotifyWnd (758px).
+        // Vertical taskbar: legacy Left resolves to NearTray above TrayNotifyWnd (758px).
         let vert_left = vert_geom(62, 96, false);
         assert_eq!(
             compute_widget_pos(&vert_left, 56, 136, TaskbarPosition::Left, None),
             (3, 758)
         );
+    }
+
+    #[test]
+    fn fits_all_six_devices_on_1080p_and_1440p_without_overflow() {
+        // 1920x1080 centered taskbar: avail = 1620 -> max_span = 616px.
+        let geom_1080 = horiz_geom(48, 96);
+        let span_1080 = max_widget_span(&geom_1080);
+        assert_eq!(span_1080, 616);
+
+        // 6 MiniRing-sized slots (~60px each) + 14px gaps + 18px padding = 448px <= 616px.
+        let six_slots = [60; 6];
+        assert_eq!(
+            fit_visible_count(&six_slots, 14, 18, span_1080, 0, 22),
+            (6, 0)
+        );
+
+        // 2560x1440 centered taskbar: avail = 2260 -> max_span = 859px, fits all 8 slots.
+        let geom_1440 = TaskbarGeometry {
+            tray_rect: RECT {
+                left: 0,
+                top: 1392,
+                right: 2560,
+                bottom: 1440,
+            },
+            notify_rect: RECT {
+                left: 2260,
+                top: 1392,
+                right: 2560,
+                bottom: 1440,
+            },
+            dpi: 96,
+            orientation: TaskbarOrientation::Horizontal,
+            icons_centered: true,
+        };
+        let eight_slots = [62; 8];
+        assert_eq!(
+            fit_visible_count(&eight_slots, 14, 18, max_widget_span(&geom_1440), 0, 22),
+            (8, 0)
+        );
+    }
+
+    #[test]
+    fn trims_narrow_taskbar_and_reserves_badge_space() {
+        // 1366x768 centered taskbar: avail = 1100 -> max_span = 418px.
+        let narrow_1366 = TaskbarGeometry {
+            tray_rect: RECT {
+                left: 0,
+                top: 720,
+                right: 1366,
+                bottom: 768,
+            },
+            notify_rect: RECT {
+                left: 1100,
+                top: 720,
+                right: 1366,
+                bottom: 768,
+            },
+            dpi: 96,
+            orientation: TaskbarOrientation::Horizontal,
+            icons_centered: true,
+        };
+        let span = max_widget_span(&narrow_1366);
+        assert_eq!(span, 418);
+
+        // 8 slots of 60px + 14px gaps + 18px pad = 596px > 418px.
+        // 5 slots + 5 gaps + 22px badge + 18px pad = 300 + 70 + 22 + 18 = 410px <= 418px.
+        let eight_slots = [60; 8];
+        assert_eq!(fit_visible_count(&eight_slots, 14, 18, span, 0, 22), (5, 3));
+
+        // Base overflow reserves badge space even when items alone would barely fit.
+        // 5 slots alone = 18 + 300 + 56 = 374px <= 400px,
+        // but with base_overflow=2 and badge=22 -> 374 + 14 + 22 = 410px > 400px -> drops to 4 (+3).
+        let five_slots = [60; 5];
+        assert_eq!(fit_visible_count(&five_slots, 14, 18, 400, 2, 22), (4, 3));
+
+        // Extremely small budget still guarantees at least 1 visible item.
+        assert_eq!(fit_visible_count(&eight_slots, 14, 18, 40, 1, 22), (1, 8));
+        assert_eq!(fit_visible_count(&[], 14, 18, 400, 0, 22), (0, 0));
+    }
+
+    #[test]
+    fn vertical_max_span_scales_and_trims_cleanly() {
+        let vert_1080 = vert_geom(62, 96, false);
+        assert_eq!(max_widget_span(&vert_1080), 405);
+        // 8 vertical slots of 38px + 7*10px gaps + 16px pad = 390px <= 405px.
+        assert_eq!(
+            fit_visible_count(&[38; 8], 10, 16, max_widget_span(&vert_1080), 0, 15),
+            (8, 0)
+        );
+        // Shorter vertical budget (250px): 4 slots + 4*10 + 15 + 16 = 223 <= 250; 5 slots = 271 > 250.
+        assert_eq!(fit_visible_count(&[38; 8], 10, 16, 250, 0, 15), (4, 4));
     }
 }

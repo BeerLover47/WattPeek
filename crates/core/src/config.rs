@@ -302,6 +302,9 @@ impl AppConfig {
         };
         self.low_threshold = self.low_threshold.clamp(5, 50);
         self.critical_threshold = self.critical_threshold.clamp(1, self.low_threshold);
+        if self.taskbar_position == TaskbarPosition::Left {
+            self.taskbar_position = TaskbarPosition::NearTray;
+        }
         self.taskbar_custom_x = self.taskbar_custom_x.map(|v| {
             if v.is_finite() {
                 v.clamp(0.0, 1.0)
@@ -499,6 +502,11 @@ mod tests {
         .sanitized();
         assert_eq!(custom.taskbar_position, TaskbarPosition::Custom);
         assert_eq!(custom.taskbar_custom_x, Some(1.0));
+
+        let legacy_left = serde_json::from_str::<AppConfig>(r#"{"taskbar_position":"left"}"#)
+            .expect("legacy left taskbar position should deserialize")
+            .sanitized();
+        assert_eq!(legacy_left.taskbar_position, TaskbarPosition::NearTray);
     }
 
     #[test]

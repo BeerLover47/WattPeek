@@ -1,5 +1,6 @@
 use super::layout::{
-    classify_layout, compute_widget_pos, LayoutMode, TaskbarGeometry, TaskbarOrientation,
+    classify_layout, compute_widget_pos, fit_visible_count, max_widget_span, LayoutMode,
+    TaskbarGeometry, TaskbarOrientation,
 };
 use super::{format_item_percent, wide_null, WidgetItem};
 use battmon_core::{ChargingState, DeviceCategory, TaskbarPosition, TaskbarStyle};
@@ -20,6 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 pub(super) struct RenderParams<'a> {
     pub items: &'a [WidgetItem],
+    pub overflow_count: usize,
     pub geom: &'a TaskbarGeometry,
     pub style: TaskbarStyle,
     pub light_theme: bool,
@@ -544,6 +546,23 @@ unsafe fn create_segoe_font(font_px: i32) -> HFONT {
     )
 }
 
+unsafe fn measure_single_text(mem_dc: *mut c_void, font: HFONT, text: &str) -> (i32, i32) {
+    let old_font = SelectObject(mem_dc, font);
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    let mut sz = SIZE { cx: 0, cy: 0 };
+    GetTextExtentPoint32W(mem_dc, utf16.as_ptr(), utf16.len() as i32, &mut sz);
+    SelectObject(mem_dc, old_font);
+    (sz.cx.clamp(0, 512), sz.cy.clamp(0, 256))
+}
+
+fn overflow_badge_fg(light_theme: bool) -> [u8; 3] {
+    if light_theme {
+        [96, 108, 128]
+    } else {
+        [156, 166, 184]
+    }
+}
+
 unsafe fn measure_texts(
     mem_dc: *mut c_void,
     font: HFONT,
@@ -806,9 +825,8 @@ unsafe fn render_horizontal(
     let min_compact_slot = (28.0 * s).round() as i32;
     let mut slot_widths: Vec<i32> = Vec::with_capacity(params.items.len());
     let mut max_text_h = spec.icon_size;
-    let mut total_w = spec.pad_x * 2;
 
-    for (idx, (item, (_, tw, th))) in params.items.iter().zip(texts.iter()).enumerate() {
+    for (item, (_, tw, th)) in params.items.iter().zip(texts.iter()) {
         max_text_h = max_text_h.max(*th);
         let charging = item.charging == ChargingState::Charging;
         let slot_w = if spec.compact_two_line {
@@ -839,10 +857,46 @@ unsafe fn render_horizontal(
                 }
         };
         slot_widths.push(slot_w);
-        total_w += slot_w;
-        if idx + 1 < params.items.len() {
-            total_w += spec.item_gap;
+    }
+
+    let est_badge_text = format!(
+        "+{}",
+        params.overflow_count.saturating_add(params.items.len())
+    );
+    let (est_badge_w, _) = measure_single_text(mem_dc, font, &est_badge_text);
+    let (shown_count, final_overflow) = fit_visible_count(
+        &slot_widths,
+        spec.item_gap,
+        spec.pad_x.saturating_mul(2),
+        max_widget_span(params.geom),
+        params.overflow_count,
+        est_badge_w,
+    );
+    if shown_count == 0 {
+        DeleteObject(font);
+        return None;
+    }
+
+    let badge = if final_overflow > 0 {
+        let label = format!("+{final_overflow}");
+        let (bw, bh) = measure_single_text(mem_dc, font, &label);
+        max_text_h = max_text_h.max(bh);
+        Some((label, bw, bh))
+    } else {
+        None
+    };
+
+    let mut total_w = spec.pad_x.saturating_mul(2);
+    for (idx, &slot_w) in slot_widths[..shown_count].iter().enumerate() {
+        total_w = total_w.saturating_add(slot_w);
+        if idx + 1 < shown_count {
+            total_w = total_w.saturating_add(spec.item_gap);
         }
+    }
+    if let Some((_, badge_tw, _)) = &badge {
+        total_w = total_w
+            .saturating_add(spec.item_gap)
+            .saturating_add(*badge_tw);
     }
 
     let content_h = match params.style {
@@ -857,7 +911,7 @@ unsafe fn render_horizontal(
     };
 
     let max_h = (tray_h - 4).max((22.0 * s) as i32);
-    let widget_w = total_w.max(36);
+    let widget_w = total_w.clamp(36, 4096);
     let widget_h = if mode == LayoutMode::HorizontalSmall {
         spec.target_h
             .max(content_h)
@@ -865,9 +919,17 @@ unsafe fn render_horizontal(
             .min(max_h)
     } else {
         spec.target_h.max(content_h).min(max_h)
-    };
+    }
+    .clamp(16, 4096);
 
-    let mut pixels = vec![0u8; widget_w as usize * widget_h as usize * 4];
+    let Some(byte_len) = (widget_w as usize)
+        .checked_mul(widget_h as usize)
+        .and_then(|n| n.checked_mul(4))
+    else {
+        DeleteObject(font);
+        return None;
+    };
+    let mut pixels = vec![0u8; byte_len];
     for px in pixels.as_chunks_mut::<4>().0 {
         *px = [0, 0, 0, 1];
     }
@@ -889,11 +951,10 @@ unsafe fn render_horizontal(
         let divider_y = (widget_h - spec.divider_h) / 2;
         let mut cur_x = spec.pad_x;
 
-        for (idx, ((item, (text, tw, th)), slot_w)) in params
-            .items
+        for (idx, ((item, (text, tw, th)), slot_w)) in params.items[..shown_count]
             .iter()
-            .zip(texts.iter())
-            .zip(slot_widths.iter())
+            .zip(texts[..shown_count].iter())
+            .zip(slot_widths[..shown_count].iter())
             .enumerate()
         {
             let pct = item.percent.unwrap_or(0).min(100);
@@ -1083,7 +1144,7 @@ unsafe fn render_horizontal(
             }
 
             cur_x += *slot_w;
-            if idx + 1 < params.items.len() {
+            if idx + 1 < shown_count || badge.is_some() {
                 let div_x = cur_x + spec.item_gap / 2;
                 draw_vertical_divider(
                     &mut canvas,
@@ -1095,6 +1156,19 @@ unsafe fn render_horizontal(
                 );
                 cur_x += spec.item_gap;
             }
+        }
+
+        if let Some((badge_text, badge_tw, badge_th)) = &badge {
+            let badge_y = (widget_h - *badge_th) / 2;
+            composite_gdi_text(
+                &mut canvas,
+                screen_dc,
+                font,
+                badge_text,
+                (cur_x, badge_y),
+                (*badge_tw, *badge_th),
+                overflow_badge_fg(params.light_theme),
+            );
         }
     }
 
@@ -1192,11 +1266,47 @@ unsafe fn render_vertical(
         }
     };
 
-    let count = params.items.len() as i32;
-    let raw_h = pad_y * 2 + count * slot_h + (count - 1).max(0) * item_gap;
-    let widget_h = raw_h.min((tray_h - 8).max(32)).max(32);
+    let slot_heights = vec![slot_h; params.items.len()];
+    let (shown_count, final_overflow) = fit_visible_count(
+        &slot_heights,
+        item_gap,
+        pad_y.saturating_mul(2),
+        max_widget_span(params.geom),
+        params.overflow_count,
+        max_th,
+    );
+    if shown_count == 0 {
+        DeleteObject(font);
+        return None;
+    }
 
-    let mut pixels = vec![0u8; widget_w as usize * widget_h as usize * 4];
+    let badge = if final_overflow > 0 {
+        let label = format!("+{final_overflow}");
+        let (bw, bh) = measure_single_text(mem_dc, font, &label);
+        Some((label, bw, bh))
+    } else {
+        None
+    };
+
+    let count = shown_count as i32;
+    let mut raw_h = pad_y
+        .saturating_mul(2)
+        .saturating_add(count.saturating_mul(slot_h))
+        .saturating_add((count - 1).max(0).saturating_mul(item_gap));
+    if let Some((_, _, badge_th)) = &badge {
+        raw_h = raw_h.saturating_add(item_gap).saturating_add(*badge_th);
+    }
+    let widget_w = widget_w.clamp(24, 4096);
+    let widget_h = raw_h.min(tray_h.saturating_sub(8).max(32)).clamp(32, 4096);
+
+    let Some(byte_len) = (widget_w as usize)
+        .checked_mul(widget_h as usize)
+        .and_then(|n| n.checked_mul(4))
+    else {
+        DeleteObject(font);
+        return None;
+    };
+    let mut pixels = vec![0u8; byte_len];
     for px in pixels.as_chunks_mut::<4>().0 {
         *px = [0, 0, 0, 1];
     }
@@ -1219,7 +1329,11 @@ unsafe fn render_vertical(
         let div_w = (widget_w - div_pad * 2).max(8);
         let mut cur_y = pad_y;
 
-        for (idx, (item, (text, tw, th))) in params.items.iter().zip(texts.iter()).enumerate() {
+        for (idx, (item, (text, tw, th))) in params.items[..shown_count]
+            .iter()
+            .zip(texts[..shown_count].iter())
+            .enumerate()
+        {
             let pct = item.percent.unwrap_or(0).min(100);
             let palette =
                 resolve_item_palette(pct, item.charging, params.light_theme, params.low_threshold);
@@ -1554,7 +1668,7 @@ unsafe fn render_vertical(
             }
 
             cur_y += slot_h;
-            if idx + 1 < params.items.len() {
+            if idx + 1 < shown_count || badge.is_some() {
                 let div_y = cur_y + item_gap / 2;
                 draw_horizontal_divider(
                     &mut canvas,
@@ -1566,6 +1680,19 @@ unsafe fn render_vertical(
                 );
                 cur_y += item_gap;
             }
+        }
+
+        if let Some((badge_text, badge_tw, badge_th)) = &badge {
+            let badge_x = (widget_w - *badge_tw) / 2;
+            composite_gdi_text(
+                &mut canvas,
+                screen_dc,
+                font,
+                badge_text,
+                (badge_x, cur_y),
+                (*badge_tw, *badge_th),
+                overflow_badge_fg(params.light_theme),
+            );
         }
     }
 

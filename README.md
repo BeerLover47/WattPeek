@@ -35,12 +35,12 @@
 <div align="center">
 
 <p><strong>Taskbar widget (Windows)</strong></p>
-<img src="docs/preview-taskbar.png" alt="WattPeek battery widget on the Windows taskbar">
+<img src="docs/preview-taskbar.png" width="648" alt="WattPeek battery widget on the Windows taskbar">
 
 <br><br>
 
 <p><strong>Gaming overlay (Windows)</strong></p>
-<img src="docs/preview-overlay.png" width="460" alt="WattPeek gaming overlay">
+<img src="docs/preview-overlay.png" width="400" alt="WattPeek gaming overlay">
 
 <br><br>
 

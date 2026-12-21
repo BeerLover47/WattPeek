@@ -35,12 +35,12 @@
 <div align="center">
 
 <p><strong>Виджет на панели задач (Windows)</strong></p>
-<img src="docs/preview-taskbar.png" alt="Виджет батареи WattPeek на панели задач Windows">
+<img src="docs/preview-taskbar.png" width="648" alt="Виджет батареи WattPeek на панели задач Windows">
 
 <br><br>
 
 <p><strong>Игровой оверлей (Windows)</strong></p>
-<img src="docs/preview-overlay.png" width="460" alt="Игровой оверлей WattPeek">
+<img src="docs/preview-overlay.png" width="400" alt="Игровой оверлей WattPeek">
 
 <br><br>
 
