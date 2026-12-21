@@ -73,7 +73,7 @@
 | Corsair, HyperX & gamepads | Corsair Void / Bragi, HyperX Cloud Flight / II / Alpha, Xbox (XInput / GIP), DualSense / DS4 |
 
 > [!NOTE]
-> **Gamepads**: Xbox controllers over XInput report coarse battery steps (~100 / 70 / 40 / 10%), and DualSense / DS4 report in 10% steps. Wired controllers without a battery do not display a percentage.
+> **Gamepads**: Most third-party gamepads (8BitDo, Flydigi, GameSir, etc.) do not expose battery level to Windows and are unfortunately not supported. Xbox controllers (XInput / GIP) report coarse steps (~100 / 70 / 40 / 10%), and DualSense / DS4 report in 10% steps. Wired controllers without a battery do not display a percentage.
 
 ## Installation
 
