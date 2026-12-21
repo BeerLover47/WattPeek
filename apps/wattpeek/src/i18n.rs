@@ -517,8 +517,16 @@ pub fn notification_text(event: &NotificationEvent, lang: UiLanguage) -> (String
 }
 
 // Hotkey, updates & discharge history (v0.2.0)
-pub fn settings_hotkey_updates_title(lang: UiLanguage) -> &'static str {
-    tr(lang, "Hotkey & Updates", "Горячая клавиша и обновления")
+pub fn settings_hotkey_title(lang: UiLanguage) -> &'static str {
+    tr(lang, "Hotkey", "Горячая клавиша")
+}
+
+pub fn settings_updates_title(lang: UiLanguage) -> &'static str {
+    tr(lang, "Updates", "Обновления")
+}
+
+pub fn copy_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "Copy", "Копировать")
 }
 
 pub fn global_hotkey_label(lang: UiLanguage) -> &'static str {
@@ -675,4 +683,55 @@ pub fn update_whats_new(lang: UiLanguage, version: &str) -> String {
 
 pub fn update_open_release_notes(lang: UiLanguage) -> &'static str {
     tr(lang, "Full notes on GitHub ↗", "Полный список на GitHub ↗")
+}
+
+#[cfg(target_os = "linux")]
+pub fn udev_status_ok(lang: UiLanguage, accessible: usize, total: usize) -> String {
+    match lang {
+        UiLanguage::En => {
+            if total == 0 {
+                "HID permissions: OK (udev rules installed)".to_string()
+            } else {
+                format!("HID permissions: OK ({accessible}/{total} hidraw)")
+            }
+        }
+        UiLanguage::Ru => {
+            if total == 0 {
+                "Права HID: ОК (правила udev установлены)".to_string()
+            } else {
+                format!("Права HID: ОК ({accessible}/{total} hidraw)")
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn udev_rules_missing(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "udev rules not installed — 2.4G HID devices may be hidden",
+        "Правила udev не установлены — 2.4G HID-устройства могут быть не видны",
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub fn udev_hidraw_blocked(lang: UiLanguage, blocked: usize, total: usize) -> String {
+    match lang {
+        UiLanguage::En => {
+            format!("{blocked}/{total} hidraw devices blocked — reload udev or replug dongle")
+        }
+        UiLanguage::Ru => {
+            format!("Нет доступа к {blocked}/{total} hidraw — перезагрузите udev или переподключите донгл")
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn udev_copy_fix(lang: UiLanguage) -> &'static str {
+    tr(lang, "Copy fix command", "Скопировать команду фикса")
+}
+
+#[cfg(target_os = "linux")]
+pub fn udev_copied(lang: UiLanguage) -> &'static str {
+    tr(lang, "Copied!", "Скопировано!")
 }

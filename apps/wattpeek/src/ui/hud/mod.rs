@@ -285,8 +285,9 @@ impl WattPeekApp {
                     if style.use_mono_labels {
                         upd_rt = upd_rt.monospace();
                     }
-                    let can_auto_install =
-                        cfg!(target_os = "windows") && update.download_url.is_some();
+                    let can_auto_install = (cfg!(target_os = "windows")
+                        || cfg!(target_os = "linux"))
+                        && update.download_url.is_some();
                     let hover = if can_auto_install {
                         i18n::update_click_to_install(lang, &update.version)
                     } else {

@@ -2,6 +2,7 @@
 
 mod autostart;
 mod backend;
+mod cli_status;
 mod hotkey;
 mod i18n;
 mod ipc;
@@ -9,6 +10,8 @@ mod notifications;
 mod system_theme;
 mod taskbar_widget;
 mod tray;
+#[cfg(any(target_os = "linux", test))]
+mod udev_check;
 mod ui;
 mod updater;
 mod url_open;
@@ -315,6 +318,7 @@ fn main() -> eframe::Result<()> {
     let mut wake_action = ipc::WakeAction::Show;
     let mut run_diag_once = false;
     let mut run_test_notify = false;
+    let mut status_format: Option<cli_status::StatusFormat> = None;
     let mut args = raw_args.into_iter();
     while let Some(flag) = args.next() {
         if flag == "--hud" {
@@ -335,7 +339,30 @@ fn main() -> eframe::Result<()> {
             run_diag_once = true;
         } else if flag == "--test-notify" {
             run_test_notify = true;
+        } else if flag == "--status" {
+            status_format = Some(cli_status::StatusFormat::Json);
+        } else if flag == "--waybar" {
+            status_format = Some(cli_status::StatusFormat::Waybar);
+        } else if flag == "--polybar" {
+            status_format = Some(cli_status::StatusFormat::Polybar);
         }
+    }
+
+    if let Some(fmt) = status_format {
+        let snap = if let Some(live) = ipc::fetch_daemon_snapshot() {
+            live
+        } else {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async move {
+                let backend = DaemonBackend::new();
+                backend.refresh_real_once().await
+            })
+        };
+        println!("{}", cli_status::format_status(&snap, fmt));
+        return Ok(());
     }
 
     if run_test_notify {

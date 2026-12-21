@@ -121,6 +121,32 @@ impl HotkeySpec {
     pub fn windows_vk(&self) -> u32 {
         self.key.windows_vk()
     }
+
+    /// Formats this hotkey as a GNOME/GTK accelerator string (e.g. `"<Control><Shift>b"`).
+    pub fn to_gnome_accelerator(&self) -> String {
+        let mut out = String::new();
+        if self.ctrl {
+            out.push_str("<Control>");
+        }
+        if self.shift {
+            out.push_str("<Shift>");
+        }
+        if self.alt {
+            out.push_str("<Alt>");
+        }
+        if self.win {
+            out.push_str("<Super>");
+        }
+        match self.key {
+            HotkeyKey::Letter(c) => out.push(c.to_ascii_lowercase()),
+            HotkeyKey::Digit(d) => out.push((b'0' + d) as char),
+            HotkeyKey::F(n) => {
+                out.push('F');
+                out.push_str(&n.to_string());
+            }
+        }
+        out
+    }
 }
 
 fn parse_key_token(token: &str) -> Result<HotkeyKey, String> {
@@ -412,5 +438,27 @@ mod tests {
                 "expected '{invalid}' to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn formats_gnome_accelerators() {
+        assert_eq!(
+            HotkeySpec::parse("Ctrl+Shift+B")
+                .unwrap()
+                .to_gnome_accelerator(),
+            "<Control><Shift>b"
+        );
+        assert_eq!(
+            HotkeySpec::parse("Alt+Super+F12")
+                .unwrap()
+                .to_gnome_accelerator(),
+            "<Alt><Super>F12"
+        );
+        assert_eq!(
+            HotkeySpec::parse("Ctrl+Alt+5")
+                .unwrap()
+                .to_gnome_accelerator(),
+            "<Control><Alt>5"
+        );
     }
 }

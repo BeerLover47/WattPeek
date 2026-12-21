@@ -82,20 +82,20 @@ impl WattPeekApp {
         update_status: &UpdateStatus,
     ) {
         let lang = cfg.language;
-        let hotkey_updates_title = if style.use_mono_labels {
-            RichText::new(i18n::settings_hotkey_updates_title(lang))
+        let hotkey_title = if style.use_mono_labels {
+            RichText::new(i18n::settings_hotkey_title(lang))
                 .size(11.5)
                 .monospace()
                 .color(pal.muted)
         } else {
-            RichText::new(i18n::settings_hotkey_updates_title(lang))
+            RichText::new(i18n::settings_hotkey_title(lang))
                 .size(12.5)
                 .strong()
                 .color(pal.text)
         };
-        ui.label(hotkey_updates_title);
+        ui.label(hotkey_title);
 
-        if cfg!(windows) {
+        if crate::hotkey::is_native_hotkey_supported() {
             let mut hotkey_enabled = cfg.hotkey_enabled;
             if toggle_switch(
                 ui,
@@ -201,7 +201,46 @@ impl WattPeekApp {
                     .size(11.0)
                     .color(pal.muted),
             );
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("wattpeek --toggle")
+                        .size(11.5)
+                        .monospace()
+                        .color(pal.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if action_pill_button(
+                        ui,
+                        style,
+                        i18n::copy_label(lang),
+                        ButtonColors::neutral(pal),
+                        None,
+                    )
+                    .clicked()
+                    {
+                        ui.ctx().copy_text("wattpeek --toggle".to_owned());
+                    }
+                });
+            });
         }
+
+        ui.add_space(4.0);
+        LayoutStyle::draw_divider(ui, pal);
+        ui.add_space(4.0);
+
+        let updates_title = if style.use_mono_labels {
+            RichText::new(i18n::settings_updates_title(lang))
+                .size(11.5)
+                .monospace()
+                .color(pal.muted)
+        } else {
+            RichText::new(i18n::settings_updates_title(lang))
+                .size(12.5)
+                .strong()
+                .color(pal.text)
+        };
+        ui.label(updates_title);
 
         let mut check_updates = cfg.check_updates;
         if toggle_switch(
@@ -222,7 +261,8 @@ impl WattPeekApp {
                     .color(pal.primary_hover),
             );
         } else if let Some(info) = update {
-            let can_auto_install = cfg!(target_os = "windows") && info.download_url.is_some();
+            let can_auto_install = (cfg!(target_os = "windows") || cfg!(target_os = "linux"))
+                && info.download_url.is_some();
             let install_label = i18n::update_install_now(lang, &info.version);
             if action_pill_button(
                 ui,

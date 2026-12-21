@@ -253,12 +253,12 @@ impl DaemonBackend {
         self.manual_update_check.swap(false, Ordering::Relaxed)
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub fn try_begin_update_install(&self) -> bool {
         !self.installing_update.swap(true, Ordering::SeqCst)
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub fn finish_update_install(&self) {
         self.installing_update.store(false, Ordering::SeqCst);
     }

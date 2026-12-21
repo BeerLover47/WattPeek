@@ -93,7 +93,7 @@
 sudo cp 60-wattpeek-hid.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-**CLI flags**: `--tray` (start in tray), `--toggle` (toggle HUD of running daemon — useful for Linux / Wayland shortcuts), `--diag` (print JSON diagnostics once), `--test-notify` (send a test notification).
+**CLI flags**: `--tray` (start in tray), `--toggle` (toggle HUD of running daemon — useful for Linux / Wayland shortcuts), `--status` (JSON battery summary), `--waybar` (Waybar custom-module JSON), `--polybar` (compact bar text), `--diag` (print JSON diagnostics once), `--test-notify` (send a test notification).
 
 **Build & test from source** (Rust edition 2021):
 

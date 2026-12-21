@@ -211,6 +211,8 @@ pub fn show_sync(event: &NotificationEvent, lang: UiLanguage) -> Result<(), Stri
     {
         let mut n = Notification::new();
         n.appname("WattPeek")
+            .icon("wattpeek")
+            .hint(notify_rust::Hint::DesktopEntry("wattpeek".to_string()))
             .summary(&summary)
             .body(&body)
             .urgency(urgency);

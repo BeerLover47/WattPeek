@@ -1,13 +1,13 @@
 use super::sanitize_download_url;
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub(super) fn checksums_url_for_download(download_url: &str) -> Option<String> {
     let valid = sanitize_download_url(download_url)?;
     let (base, _) = valid.rsplit_once('/')?;
     Some(format!("{base}/SHA256SUMS.txt"))
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub(super) fn parse_sha256sums_entry(body: &str, filename: &str) -> Option<String> {
     for raw_line in body.lines() {
         let line = raw_line.trim();
@@ -28,7 +28,7 @@ pub(super) fn parse_sha256sums_entry(body: &str, filename: &str) -> Option<Strin
 }
 
 /// Pure-Rust FIPS 180-4 SHA-256 returning 64 lowercase hex characters.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub(super) fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -161,6 +161,19 @@ short  WattPeek.deb
             )
             .as_deref(),
             Some("https://github.com/BeerLover47/WattPeek/releases/download/v1.1.1/SHA256SUMS.txt")
+        );
+        assert_eq!(
+            checksums_url_for_download(
+                "https://github.com/BeerLover47/WattPeek/releases/download/v1.1.1/WattPeek.deb"
+            )
+            .as_deref(),
+            Some("https://github.com/BeerLover47/WattPeek/releases/download/v1.1.1/SHA256SUMS.txt")
+        );
+        let deb_sums =
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  WattPeek.deb\n";
+        assert_eq!(
+            parse_sha256sums_entry(deb_sums, "WattPeek.deb").as_deref(),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         );
         assert_eq!(
             sanitize_download_url(

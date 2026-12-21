@@ -302,6 +302,54 @@ fn send_json_line(stream: &mut TcpStream, msg: &ClientMsg) -> bool {
         && stream.flush().is_ok()
 }
 
+const IPC_ACK_MAX_LINE_BYTES: usize = 4 * 1024;
+const IPC_SNAPSHOT_MAX_LINE_BYTES: usize = 512 * 1024;
+
+/// Reads one LF-terminated UTF-8 line capped at `max_bytes` so a rogue peer
+/// cannot exhaust memory by streaming megabytes without a newline.
+fn read_capped_line_sync<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
+            let to_take = nl_pos + 1;
+            if buf.len() + to_take > max_bytes {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "IPC line exceeded maximum allowed size",
+                ));
+            }
+            buf.extend_from_slice(&available[..nl_pos]);
+            reader.consume(to_take);
+            break;
+        }
+        let len = available.len();
+        if buf.len() + len > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "IPC line exceeded maximum allowed size",
+            ));
+        }
+        buf.extend_from_slice(available);
+        reader.consume(len);
+    }
+    if buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid UTF-8 in IPC"))
+}
+
 /// If an existing WattPeek daemon is already alive, authenticates with its IPC token,
 /// performs the requested wake action, and returns `true`.
 pub fn try_wake_existing_daemon_with(action: WakeAction) -> bool {
@@ -327,16 +375,13 @@ pub fn try_wake_existing_daemon_with(action: WakeAction) -> bool {
         return false;
     };
     let mut reader = BufReader::new(read_stream);
-    let mut ack = String::new();
-    let Ok(n) = reader.read_line(&mut ack) else {
+    let Ok(Some(ack)) = read_capped_line_sync(&mut reader, IPC_ACK_MAX_LINE_BYTES) else {
         return false;
     };
-    if n == 0
-        || !matches!(
-            serde_json::from_str::<ServerMsg>(&ack),
-            Ok(ServerMsg::AuthOk)
-        )
-    {
+    if !matches!(
+        serde_json::from_str::<ServerMsg>(&ack),
+        Ok(ServerMsg::AuthOk)
+    ) {
         return false;
     }
 
@@ -346,6 +391,49 @@ pub fn try_wake_existing_daemon_with(action: WakeAction) -> bool {
         WakeAction::Toggle => ClientMsg::ToggleHud,
     };
     send_json_line(&mut stream, &msg)
+}
+
+/// Connects to a running WattPeek daemon (if any), authenticates, subscribes once,
+/// and returns the initial [`SnapshotDto`]. Returns `None` if no daemon is listening.
+pub fn fetch_daemon_snapshot() -> Option<SnapshotDto> {
+    let (port, token) = read_daemon_endpoint()?;
+    let mut stream = TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(350),
+    )
+    .ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
+
+    if !send_json_line(&mut stream, &ClientMsg::Auth(token)) {
+        return None;
+    }
+
+    let read_stream = stream.try_clone().ok()?;
+    let mut reader = BufReader::new(read_stream);
+    let ack = read_capped_line_sync(&mut reader, IPC_ACK_MAX_LINE_BYTES)
+        .ok()
+        .flatten()?;
+    if !matches!(
+        serde_json::from_str::<ServerMsg>(&ack),
+        Ok(ServerMsg::AuthOk)
+    ) {
+        return None;
+    }
+
+    if !send_json_line(&mut stream, &ClientMsg::Subscribe) {
+        return None;
+    }
+
+    for _ in 0..4 {
+        let line = read_capped_line_sync(&mut reader, IPC_SNAPSHOT_MAX_LINE_BYTES)
+            .ok()
+            .flatten()?;
+        if let Ok(ServerMsg::Snapshot(snap)) = serde_json::from_str::<ServerMsg>(&line) {
+            return Some(*snap);
+        }
+    }
+    None
 }
 
 /// Lightweight client used by the `--hud <port>` UI subprocess.
@@ -634,5 +722,24 @@ mod tests {
         assert_eq!(parse_daemon_endpoint("0:0123456789abcdef"), None);
         assert_eq!(parse_daemon_endpoint("51234:short"), None);
         assert_eq!(parse_daemon_endpoint("51234:not-a-hex-token-1234"), None);
+    }
+
+    #[test]
+    fn read_capped_line_sync_accepts_normal_and_rejects_oversized() {
+        let mut cursor =
+            std::io::BufReader::new(std::io::Cursor::new(b"hello\nworld\r\n".as_slice()));
+        assert_eq!(
+            super::read_capped_line_sync(&mut cursor, 32).unwrap(),
+            Some("hello".to_string())
+        );
+        assert_eq!(
+            super::read_capped_line_sync(&mut cursor, 32).unwrap(),
+            Some("world".to_string())
+        );
+        assert_eq!(super::read_capped_line_sync(&mut cursor, 32).unwrap(), None);
+
+        let mut big =
+            std::io::BufReader::new(std::io::Cursor::new(b"0123456789abcdef\n".as_slice()));
+        assert!(super::read_capped_line_sync(&mut big, 8).is_err());
     }
 }

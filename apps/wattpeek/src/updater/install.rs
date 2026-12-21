@@ -2,23 +2,28 @@ use crate::backend::DaemonBackend;
 use crate::url_open::open_https_url;
 use std::sync::Arc;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use super::checksum::{checksums_url_for_download, parse_sha256sums_entry, sha256_hex};
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use super::sanitize_download_url;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::ipc::UpdateStatus;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::time::Duration;
 
-#[cfg(target_os = "windows")]
-const MAX_ZIP_BYTES: u64 = 50 * 1024 * 1024;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const MAX_ASSET_BYTES: u64 = 50 * 1024 * 1024;
 #[cfg(target_os = "windows")]
 const MAX_EXE_BYTES: u64 = 80 * 1024 * 1024;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 const MAX_SUMS_BYTES: u64 = 64 * 1024;
 #[cfg(target_os = "windows")]
 const MAX_ZIP_ENTRIES: usize = 64;
+
+#[cfg(any(target_os = "linux", test))]
+fn is_valid_deb_magic(bytes: &[u8]) -> bool {
+    bytes.len() >= 8 && &bytes[..8] == b"!<arch>\n"
+}
 
 #[cfg(target_os = "windows")]
 const APPLY_UPDATE_PS1: &str = "\
@@ -199,10 +204,10 @@ fn download_and_prepare_windows_update(download_url: &str) -> Result<PreparedUpd
     let mut zip_bytes = Vec::new();
     let written = resp
         .into_reader()
-        .take(MAX_ZIP_BYTES + 1)
+        .take(MAX_ASSET_BYTES + 1)
         .read_to_end(&mut zip_bytes)
         .map_err(|e| format!("Failed to read zip payload: {e}"))? as u64;
-    if written == 0 || written > MAX_ZIP_BYTES {
+    if written == 0 || written > MAX_ASSET_BYTES {
         return Err("Downloaded archive size is invalid".to_string());
     }
     if zip_bytes.len() < 4 || &zip_bytes[..4] != b"PK\x03\x04" {
@@ -343,7 +348,219 @@ pub fn spawn_install_update(backend: Arc<DaemonBackend>) {
     });
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+pub(super) fn can_install_deb() -> bool {
+    use std::path::Path;
+
+    let installed_exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok());
+    installed_exe.as_deref() == Some(Path::new("/usr/bin/wattpeek"))
+        && Path::new("/usr/bin/pkexec").is_file()
+        && Path::new("/usr/bin/dpkg").is_file()
+}
+
+#[cfg(target_os = "linux")]
+fn download_and_verify_deb(
+    download_url: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let valid_url = sanitize_download_url(download_url)
+        .filter(|u| u.ends_with(".deb"))
+        .ok_or_else(|| "Untrusted update download URL".to_string())?;
+    let sums_url = checksums_url_for_download(&valid_url)
+        .ok_or_else(|| "Failed to derive checksums URL".to_string())?;
+    let filename = valid_url
+        .rsplit_once('/')
+        .map(|(_, name)| name)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "Invalid update asset filename".to_string())?;
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(30))
+        .redirects(5)
+        .build();
+
+    let sums_resp = agent
+        .get(&sums_url)
+        .set(
+            "User-Agent",
+            concat!("WattPeek/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| format!("Release checksum verification failed: {e}"))?;
+    if !sums_resp.get_url().starts_with("https://") {
+        return Err("Refusing non-HTTPS redirect for SHA256SUMS.txt".to_string());
+    }
+    let mut sums_bytes = Vec::new();
+    let sums_read = sums_resp
+        .into_reader()
+        .take(MAX_SUMS_BYTES + 1)
+        .read_to_end(&mut sums_bytes)
+        .map_err(|e| format!("Release checksum verification failed: {e}"))?
+        as u64;
+    if sums_read == 0 || sums_read > MAX_SUMS_BYTES {
+        return Err(
+            "Release checksum verification failed: invalid SHA256SUMS.txt size".to_string(),
+        );
+    }
+    let sums_body = String::from_utf8(sums_bytes)
+        .map_err(|e| format!("Release checksum verification failed: {e}"))?;
+    let expected_hash = parse_sha256sums_entry(&sums_body, filename).ok_or_else(|| {
+        format!("Release checksum verification failed: {filename} missing in SHA256SUMS.txt")
+    })?;
+
+    let deb_resp = agent
+        .get(&valid_url)
+        .set(
+            "User-Agent",
+            concat!("WattPeek/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !deb_resp.get_url().starts_with("https://") {
+        return Err("Refusing non-HTTPS redirect for update download".to_string());
+    }
+    let mut deb_bytes = Vec::new();
+    let deb_read = deb_resp
+        .into_reader()
+        .take(MAX_ASSET_BYTES + 1)
+        .read_to_end(&mut deb_bytes)
+        .map_err(|e| format!("Failed to read package payload: {e}"))? as u64;
+    if deb_read == 0 || deb_read > MAX_ASSET_BYTES {
+        return Err("Downloaded package size is invalid".to_string());
+    }
+    if !is_valid_deb_magic(&deb_bytes) {
+        return Err("Downloaded file is not a valid Debian package".to_string());
+    }
+
+    let actual_hash = sha256_hex(&deb_bytes);
+    if !crate::ipc::constant_time_eq(actual_hash.as_bytes(), expected_hash.as_bytes()) {
+        return Err("Release checksum verification failed: SHA-256 mismatch".to_string());
+    }
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "wattpeek-update-{}-{}",
+        std::process::id(),
+        crate::ipc::generate_ipc_token()
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&temp_dir)
+        .map_err(|e| format!("Failed to create temp update dir: {e}"))?;
+    let is_symlink = std::fs::symlink_metadata(&temp_dir)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(true);
+    if is_symlink {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return Err("Refusing to use symlinked temp update directory".to_string());
+    }
+
+    let deb_path = temp_dir.join(filename);
+    let write_res = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&deb_path)
+        .and_then(|mut f| f.write_all(&deb_bytes));
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return Err(format!("Failed to write downloaded package: {err}"));
+    }
+
+    Ok((temp_dir, deb_path))
+}
+
+#[cfg(target_os = "linux")]
+pub fn spawn_install_update(backend: Arc<DaemonBackend>) {
+    let Some(info) = backend.snapshot().update else {
+        return;
+    };
+    let Some(download_url) = info.download_url else {
+        open_https_url(&info.url);
+        return;
+    };
+    if !can_install_deb() {
+        open_https_url(&info.url);
+        return;
+    }
+    if !backend.try_begin_update_install() {
+        return;
+    }
+    backend.set_update_status(UpdateStatus::Downloading);
+
+    tokio::spawn(async move {
+        let dl_res =
+            tokio::task::spawn_blocking(move || download_and_verify_deb(&download_url)).await;
+        let (temp_dir, deb_path) = match dl_res {
+            Ok(Ok(paths)) => paths,
+            Ok(Err(err)) => {
+                tracing::warn!("Linux .deb update download failed: {err}");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Error(err));
+                return;
+            }
+            Err(err) => {
+                tracing::warn!("Linux .deb update task panicked: {err}");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Error(format!("Update task error: {err}")));
+                return;
+            }
+        };
+
+        let install_res = tokio::task::spawn_blocking(move || {
+            let out = std::process::Command::new("/usr/bin/pkexec")
+                .args(["/usr/bin/dpkg", "-i", "--"])
+                .arg(&deb_path)
+                .output();
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            out
+        })
+        .await;
+
+        match install_res {
+            Ok(Ok(out)) if out.status.success() => {
+                tracing::info!("Linux .deb update installed successfully; restarting");
+                let _ = std::process::Command::new("/bin/sh")
+                    .args(["-c", "sleep 1; exec /usr/bin/wattpeek"])
+                    .spawn();
+                backend.quit_all();
+            }
+            Ok(Ok(out)) if matches!(out.status.code(), Some(126 | 127)) => {
+                tracing::info!("Linux .deb update cancelled by user");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Available);
+            }
+            Ok(Ok(out)) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let msg = if stderr.trim().is_empty() {
+                    format!("Package installation failed ({})", out.status)
+                } else {
+                    stderr.trim().to_string()
+                };
+                tracing::warn!("Linux .deb update install failed: {msg}");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Error(msg));
+            }
+            Ok(Err(err)) => {
+                tracing::warn!("Failed to launch /usr/bin/pkexec /usr/bin/dpkg: {err}");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Error(format!(
+                    "Failed to launch installer: {err}"
+                )));
+            }
+            Err(err) => {
+                tracing::warn!("Linux .deb install task panicked: {err}");
+                backend.finish_update_install();
+                backend.set_update_status(UpdateStatus::Error(format!("Update task error: {err}")));
+            }
+        }
+    });
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn spawn_install_update(backend: Arc<DaemonBackend>) {
     if let Some(info) = backend.snapshot().update {
         open_https_url(&info.url);
@@ -525,5 +742,13 @@ mod tests {
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.eq_ignore_ascii_case("powershell.exe")));
+    }
+
+    #[test]
+    fn validates_deb_ar_magic() {
+        assert!(super::is_valid_deb_magic(b"!<arch>\ndebian-binary"));
+        assert!(!super::is_valid_deb_magic(b"!<arch>"));
+        assert!(!super::is_valid_deb_magic(b"PK\x03\x04not_a_deb"));
+        assert!(!super::is_valid_deb_magic(b""));
     }
 }

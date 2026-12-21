@@ -445,6 +445,9 @@ impl WattPeekApp {
 
             self.render_hotkey_and_updates_section(ui, pal, style, cfg, update, update_status);
 
+            #[cfg(target_os = "linux")]
+            diagnostics::render_linux_udev_banner(ui, pal, style, lang, false);
+
             ui.add_space(4.0);
             LayoutStyle::draw_divider(ui, pal);
             ui.add_space(2.0);

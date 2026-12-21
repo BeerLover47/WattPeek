@@ -94,7 +94,7 @@ pub(crate) fn extract_tag_from_redirect_url(url: &str) -> Option<String> {
 
 pub(crate) fn sanitize_download_url(url: &str) -> Option<String> {
     if url.starts_with(DOWNLOAD_URL_PREFIX)
-        && url.ends_with(".zip")
+        && (url.ends_with(".zip") || url.ends_with(".deb"))
         && !url.contains("..")
         && !url.contains(['?', '#'])
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -217,7 +217,16 @@ fn fetch_latest(lang: UiLanguage) -> Result<UpdateInfo, String> {
         .ok_or_else(|| format!("Unexpected release redirect URL: {final_url}"))?;
 
     let url = format!("{RELEASES_TAG_PREFIX}{tag}");
+    #[cfg(target_os = "windows")]
     let download_url = sanitize_download_url(&format!("{DOWNLOAD_URL_PREFIX}{tag}/WattPeek.zip"));
+    #[cfg(target_os = "linux")]
+    let download_url = if install::can_install_deb() {
+        sanitize_download_url(&format!("{DOWNLOAD_URL_PREFIX}{tag}/WattPeek.deb"))
+    } else {
+        None
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let download_url = None;
     let notes = if is_newer(&tag, env!("CARGO_PKG_VERSION")) {
         fetch_release_notes(&agent, &tag, lang)
     } else {
@@ -367,9 +376,13 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_download_url_requires_repo_release_zip() {
-        let ok = "https://github.com/BeerLover47/WattPeek/releases/download/v1.0.0/WattPeek.zip";
-        assert_eq!(sanitize_download_url(ok).as_deref(), Some(ok));
+    fn sanitize_download_url_requires_repo_release_asset() {
+        let ok_zip =
+            "https://github.com/BeerLover47/WattPeek/releases/download/v1.0.0/WattPeek.zip";
+        assert_eq!(sanitize_download_url(ok_zip).as_deref(), Some(ok_zip));
+        let ok_deb =
+            "https://github.com/BeerLover47/WattPeek/releases/download/v1.1.1/WattPeek.deb";
+        assert_eq!(sanitize_download_url(ok_deb).as_deref(), Some(ok_deb));
         assert_eq!(
             sanitize_download_url("https://evil.example/WattPeek.zip"),
             None
@@ -377,6 +390,18 @@ mod tests {
         assert_eq!(
             sanitize_download_url(
                 "https://github.com/BeerLover47/WattPeek/releases/download/v1.0.0/WattPeek.exe"
+            ),
+            None
+        );
+        assert_eq!(
+            sanitize_download_url(
+                "https://github.com/BeerLover47/WattPeek/releases/download/v1.1.1/WattPeek.deb?x=1"
+            ),
+            None
+        );
+        assert_eq!(
+            sanitize_download_url(
+                "https://github.com/BeerLover47/WattPeek/releases/download/v1.1.1/../evil.deb"
             ),
             None
         );

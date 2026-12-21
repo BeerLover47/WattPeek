@@ -326,6 +326,11 @@ impl WattPeekApp {
             }
 
             ui.add_space(4.0);
+            #[cfg(target_os = "linux")]
+            {
+                render_linux_udev_banner(ui, pal, style, lang, true);
+                ui.add_space(4.0);
+            }
             if diag.providers.is_empty() {
                 ui.label(
                     RichText::new(i18n::diag_empty_summary(lang))
@@ -398,6 +403,78 @@ impl WattPeekApp {
             }
         });
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn render_linux_udev_banner(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    style: LayoutStyle,
+    lang: UiLanguage,
+    show_when_ok: bool,
+) {
+    let status = crate::udev_check::check_cached();
+    if !status.has_issue() && !show_when_ok {
+        return;
+    }
+
+    if !show_when_ok {
+        ui.add_space(4.0);
+    }
+
+    style.panel_frame(pal, false).show(ui, |ui| {
+        if !status.has_issue() {
+            let ok_color = if pal.is_light {
+                Color32::from_rgb(22, 163, 74)
+            } else {
+                Color32::from_rgb(74, 222, 128)
+            };
+            ui.label(
+                RichText::new(i18n::udev_status_ok(
+                    lang,
+                    status.accessible_hidraw,
+                    status.total_hidraw,
+                ))
+                .size(10.5)
+                .color(ok_color),
+            );
+            return;
+        }
+
+        let warn_color = if pal.is_light {
+            Color32::from_rgb(217, 119, 6)
+        } else {
+            Color32::from_rgb(251, 191, 36)
+        };
+        let msg = if !status.rules_installed {
+            i18n::udev_rules_missing(lang).to_string()
+        } else {
+            i18n::udev_hidraw_blocked(lang, status.blocked_hidraw, status.total_hidraw)
+        };
+        ui.label(RichText::new(msg).size(10.5).color(warn_color));
+        ui.add_space(3.0);
+
+        let now = ui.input(|i| i.time);
+        let copied_id = egui::Id::new("wattpeek_udev_fix_copied_until");
+        let copied_until: f64 = ui.ctx().data(|d| d.get_temp(copied_id).unwrap_or(0.0));
+        let label = if now < copied_until {
+            i18n::udev_copied(lang)
+        } else {
+            i18n::udev_copy_fix(lang)
+        };
+        if action_pill_button(
+            ui,
+            style,
+            label,
+            ButtonColors::neutral(pal),
+            Some(ui.available_width()),
+        )
+        .clicked()
+        {
+            ui.ctx().copy_text(status.fix_command());
+            ui.ctx().data_mut(|d| d.insert_temp(copied_id, now + 2.0));
+        }
+    });
 }
 
 #[cfg(test)]

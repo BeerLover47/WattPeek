@@ -93,7 +93,7 @@
 sudo cp 60-wattpeek-hid.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-**Флаги CLI**: `--tray` (запуск в трей), `--toggle` (показать/скрыть HUD запущенного демона — удобно для хоткеев в Linux / Wayland), `--diag` (вывести JSON-диагностику), `--test-notify` (тестовое уведомление).
+**Флаги CLI**: `--tray` (запуск в трей), `--toggle` (показать/скрыть HUD запущенного демона — удобно для хоткеев в Linux / Wayland), `--status` (JSON со статусом заряда), `--waybar` (JSON для модуля Waybar), `--polybar` (компактная строка для Polybar), `--diag` (вывести JSON-диагностику), `--test-notify` (тестовое уведомление).
 
 **Сборка и тесты из исходников** (Rust edition 2021):
 
