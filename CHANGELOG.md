@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.2.1] - 2026-12-23
+
+### Added
+- **Independent Native Win32 Mini-Bar Overlay & Toggle** — moved the Windows Mini-Bar overlay from the `eframe` HUD window into its own lightweight native Win32 layered window (`overlay_widget`), so it stays visible even while the HUD is open or minimized and uses no extra GPU process.
+- **Mini-Bar Header Toggle & Popup Switch** — left-clicking the Mini-Bar header icon now toggles the overlay on/off (highlighted when active) without closing the HUD; the `▾` popup now includes a dedicated **Show mini-bar** switch above the 6 corner presets and **Move manually / Lock** flow (with an on-overlay `✓` button and multi-monitor drag support).
+
+### Changed
+- **Workspace Dead-Code & Dependency Cleanup** — removed ~550 lines of obsolete `eframe` mini-bar plumbing, simplified `LayoutStyle` (removing 7 constant flags and ~40 dead UI branches), tightened `providers-hid` module visibility and platform `#[cfg]` gates, and dropped unused dependencies/features (`tokio` in `providers-linux`, `Win32_Devices_HumanInterfaceDevice` in `providers-windows`, and `ureq`'s `json` feature).
+- **Decoupled Tray & HUD Lifecycle** — tray menu "Show/Hide overlay" and "Show window / Hide to tray" now operate independently on Windows, and the Linux tray menu no longer misreports HUD state when `mini_mode` was previously saved.
+
+### Security
+- **Config & Overlay Win32 Hardening** — sanitized `mini_pos` against `NaN`/`Infinity` and out-of-range coordinates in `AppConfig::sanitized()`, enforced `RefCell`-safe Win32 `wnd_proc` ordering (no borrows held across `SetCapture`/`ReleaseCapture`/`SetWindowPos`/`ShowWindow`), aborted the overlay wake task cleanly before `DestroyWindow`, and verified GDI bounds (`1..=4096` + `checked_mul`).
+
 ## [v1.2.0] - 2026-12-21
 
 ### Added

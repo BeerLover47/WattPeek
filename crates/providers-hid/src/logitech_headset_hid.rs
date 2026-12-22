@@ -12,8 +12,10 @@ pub const LOGITECH_G930_PID: u16 = 0x0A1F;
 
 pub const CENTURION_USAGE_PAGE: u16 = 0xFFA0;
 pub const ASTRO_USAGE_PAGE: u16 = 0xFF32;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub const ASTRO_USAGE_ID: u16 = 0x0074;
 pub const G930_USAGE_PAGE: u16 = 0xFF00;
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub const G930_USAGE_ID: u16 = 0x0001;
 
 const FRAME_SIZE: usize = 64;

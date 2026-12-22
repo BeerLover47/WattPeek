@@ -45,6 +45,7 @@ pub struct BrandHeadsetModel {
     /// Expected HID usage page (`0` = any usage page, validated via report descriptor).
     pub usage_page: u16,
     /// Expected HID usage ID (`0` = any usage ID).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub usage_id: u16,
     /// Expected USB interface number (`-1` = any interface).
     pub interface_number: i32,
