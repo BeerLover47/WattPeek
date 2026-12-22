@@ -379,6 +379,7 @@ impl DaemonBackend {
         }
     }
 
+    #[cfg(target_os = "windows")]
     pub fn update_config(&self, f: impl FnOnce(&mut AppConfig)) {
         let mut cfg = self.config_snapshot();
         f(&mut cfg);
