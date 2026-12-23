@@ -144,7 +144,7 @@ jobs:
     needs: build-and-test
     permissions:
       contents: write
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -234,9 +234,9 @@ jobs:
             fi
 
             if [[ -n "${COMMITS//[[:space:]]/}" ]]; then
-              NOTES=$'## What'\''s Changed\n\n'"${COMMITS}"
+              NOTES=$(printf '## What'\''s Changed\n\n%s' "${COMMITS}")
             else
-              NOTES=$'## What'\''s Changed\n\n- Automated build from '"${CURR_REF}"
+              NOTES=$(printf '## What'\''s Changed\n\n- Automated build from %s' "${CURR_REF}")
             fi
           fi
 
@@ -261,10 +261,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('WattPeek {0}', github.ref_name) || 'WattPeek Latest Build' }}
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
-          make_latest: ${{ startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
+          tag_name: ${{ github.ref_name }}
+          name: WattPeek ${{ github.ref_name }}
+          prerelease: false
+          make_latest: true
           overwrite_files: true
           body_path: release_notes.md
           generate_release_notes: false
