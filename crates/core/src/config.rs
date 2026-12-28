@@ -170,6 +170,24 @@ pub enum TaskbarStyle {
     Minimal,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarMonitorMode {
+    #[default]
+    Primary,
+    All,
+    SecondaryOnly,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseAction {
+    #[default]
+    Ask,
+    MinimizeToTray,
+    Quit,
+}
+
 /// Persistent user configuration for WattPeek.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -187,9 +205,11 @@ pub struct AppConfig {
     pub show_device_names: bool,
     pub fast_polling: bool,
     pub taskbar_widget: bool,
+    pub taskbar_monitors: TaskbarMonitorMode,
     pub taskbar_position: TaskbarPosition,
     pub taskbar_style: TaskbarStyle,
     pub taskbar_custom_x: Option<f32>,
+    pub close_action: CloseAction,
     pub mini_mode: bool,
     pub mini_position: OverlayPosition,
     pub mini_pos: Option<[f32; 2]>,
@@ -255,9 +275,11 @@ impl Default for AppConfig {
             show_device_names: false,
             fast_polling: false,
             taskbar_widget: true,
+            taskbar_monitors: TaskbarMonitorMode::Primary,
             taskbar_position: TaskbarPosition::NearTray,
             taskbar_style: TaskbarStyle::MicroBar,
             taskbar_custom_x: None,
+            close_action: CloseAction::Ask,
             mini_mode: false,
             mini_position: OverlayPosition::TopRight,
             mini_pos: None,
@@ -767,5 +789,35 @@ mod tests {
         assert!(clean_big.device_categories.contains_key("dev:000"));
         assert!(clean_big.device_categories.contains_key("dev:255"));
         assert!(!clean_big.device_categories.contains_key("dev:256"));
+    }
+
+    #[test]
+    fn taskbar_monitors_and_close_action_round_trip_and_default() {
+        let legacy: AppConfig = serde_json::from_str(r#"{"taskbar_widget":true}"#)
+            .expect("legacy config without taskbar_monitors/close_action");
+        assert_eq!(legacy.taskbar_monitors, TaskbarMonitorMode::Primary);
+        assert_eq!(legacy.close_action, CloseAction::Ask);
+
+        for mode in [
+            TaskbarMonitorMode::Primary,
+            TaskbarMonitorMode::All,
+            TaskbarMonitorMode::SecondaryOnly,
+        ] {
+            for action in [
+                CloseAction::Ask,
+                CloseAction::MinimizeToTray,
+                CloseAction::Quit,
+            ] {
+                let cfg = AppConfig {
+                    taskbar_monitors: mode,
+                    close_action: action,
+                    ..Default::default()
+                };
+                let json = serde_json::to_string(&cfg).expect("serialize config");
+                let back: AppConfig = serde_json::from_str(&json).expect("deserialize config");
+                assert_eq!(back.taskbar_monitors, mode);
+                assert_eq!(back.close_action, action);
+            }
+        }
     }
 }

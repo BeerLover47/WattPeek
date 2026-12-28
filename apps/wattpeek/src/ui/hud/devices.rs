@@ -1,7 +1,7 @@
 use crate::i18n;
 use crate::ipc::ClientMsg;
 use crate::ui::icons::draw_category_icon_scaled;
-use crate::ui::theme::{level_color, LayoutStyle, ThemePalette};
+use crate::ui::theme::{level_color, semibold_text, LayoutStyle, ThemePalette};
 use crate::ui::widgets::{action_pill_button, draw_sparkline_interactive, ButtonColors};
 use crate::ui::{RenameModalState, WattPeekApp};
 use battmon_core::{AppConfig, ChargingState, DeviceBattery, DeviceCategory};
@@ -154,13 +154,8 @@ impl WattPeekApp {
                         |ui| {
                             ui.set_max_width(name_max_w);
                             ui.add(
-                                egui::Label::new(
-                                    RichText::new(dev.display_name())
-                                        .size(13.0)
-                                        .strong()
-                                        .color(pal.text),
-                                )
-                                .truncate(),
+                                egui::Label::new(semibold_text(dev.display_name(), 13.0, pal.text))
+                                    .truncate(),
                             );
                         },
                     );
@@ -414,17 +409,14 @@ impl WattPeekApp {
                                     Some(v) => format!("{v}%"),
                                     None => "--%".to_string(),
                                 };
-                                ui.label(
-                                    RichText::new(pct_str).size(20.0).strong().color(pct_color),
-                                );
+                                ui.label(semibold_text(pct_str, 20.0, pct_color));
 
                                 ui.add(
-                                    egui::Label::new(
-                                        RichText::new(dev.display_name())
-                                            .size(13.5)
-                                            .strong()
-                                            .color(if dev.sleeping { pal.muted } else { pal.text }),
-                                    )
+                                    egui::Label::new(semibold_text(
+                                        dev.display_name(),
+                                        13.5,
+                                        if dev.sleeping { pal.muted } else { pal.text },
+                                    ))
                                     .truncate()
                                     .selectable(false),
                                 );
@@ -612,12 +604,11 @@ impl WattPeekApp {
                         .inner_margin(Margin::symmetric(16, 14))
                         .show(ui, |ui| {
                             ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new(i18n::rename_modal_title(lang))
-                                        .size(14.5)
-                                        .strong()
-                                        .color(pal.text),
-                                );
+                                ui.label(semibold_text(
+                                    i18n::rename_modal_title(lang),
+                                    14.5,
+                                    pal.text,
+                                ));
                             });
                             ui.add_space(10.0);
 

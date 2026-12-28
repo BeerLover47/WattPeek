@@ -2,12 +2,14 @@ mod icons;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "windows")]
+mod popup;
+#[cfg(target_os = "windows")]
 mod windows;
 
 use crate::i18n;
 #[cfg(any(target_os = "linux", test))]
-use battmon_core::DeviceCategory;
-use battmon_core::{ChargingState, DeviceBattery, UiLanguage};
+use battmon_core::{ChargingState, DeviceCategory};
+use battmon_core::{DeviceBattery, UiLanguage};
 
 /// Builds the tray tooltip description used on Linux StatusNotifier.
 #[cfg(target_os = "linux")]
@@ -90,6 +92,7 @@ fn format_win_tooltip(devices: &[DeviceBattery], lang: UiLanguage) -> String {
 }
 
 /// Builds a concise device row label for the tray context menu.
+#[cfg(target_os = "linux")]
 fn format_tray_device_label(dev: &DeviceBattery, lang: UiLanguage) -> String {
     let pct = dev
         .percent

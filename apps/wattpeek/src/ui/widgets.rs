@@ -118,7 +118,10 @@ pub(super) fn header_icon_button(
     draw_header_icon(&p, rect, icon, fg);
 
     resp.on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(tooltip)
+        .on_hover_ui(|ui| {
+            ui.set_max_width(210.0);
+            ui.add(egui::Label::new(tooltip).wrap());
+        })
 }
 
 /// Narrow (~12px) dropdown chevron segment attached to a header icon button.
@@ -159,7 +162,10 @@ pub(super) fn header_chevron_button(
     };
     p.add(egui::Shape::convex_polygon(pts, fg, Stroke::NONE));
     resp.on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(tooltip)
+        .on_hover_ui(|ui| {
+            ui.set_max_width(210.0);
+            ui.add(egui::Label::new(tooltip).wrap());
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -280,6 +286,74 @@ pub(super) fn toggle_switch(
         });
     });
     changed
+}
+
+pub(super) fn custom_checkbox(
+    ui: &mut egui::Ui,
+    pal: &ThemePalette,
+    checked: &mut bool,
+    label: &str,
+) -> egui::Response {
+    let font = egui::FontId::proportional(12.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, pal.text);
+    let box_sz = 16.0_f32;
+    let gap = 8.0_f32;
+    let h = box_sz.max(galley.size().y).max(20.0);
+    let w = (box_sz + gap + galley.size().x + 2.0).max(box_sz);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+    if resp.clicked() {
+        *checked = !*checked;
+    }
+
+    let box_rect = egui::Rect::from_center_size(
+        Pos2::new(rect.left() + box_sz * 0.5, rect.center().y),
+        Vec2::splat(box_sz),
+    );
+    let rad = CornerRadius::same(4);
+    let p = ui.painter_at(rect);
+    if *checked {
+        let fill = if resp.hovered() {
+            pal.primary_hover
+        } else {
+            pal.primary
+        };
+        p.rect_filled(box_rect, rad, fill);
+        let c = box_rect.center();
+        let pts = vec![
+            Pos2::new(c.x - 3.9, c.y + 0.1),
+            Pos2::new(c.x - 1.1, c.y + 3.0),
+            Pos2::new(c.x + 4.1, c.y - 2.9),
+        ];
+        p.add(egui::Shape::line(pts, Stroke::new(1.8_f32, Color32::WHITE)));
+    } else {
+        let bg = if resp.hovered() {
+            pal.btn_hover
+        } else {
+            pal.shell
+        };
+        let border = if resp.hovered() {
+            pal.primary
+        } else {
+            pal.border
+        };
+        p.rect_filled(box_rect, rad, bg);
+        p.rect_stroke(
+            box_rect,
+            rad,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    let text_pos = Pos2::new(
+        box_rect.right() + gap,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    p.galley(text_pos, galley, pal.text);
+
+    resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 pub(crate) fn sparkline_y_bounds(history: &[(u64, u8)]) -> (u8, u8) {

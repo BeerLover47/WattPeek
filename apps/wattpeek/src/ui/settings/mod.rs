@@ -5,12 +5,12 @@ use crate::i18n;
 #[cfg(target_os = "windows")]
 use crate::ipc::ClientMsg;
 use crate::ipc::{UpdateInfo, UpdateStatus};
-use crate::ui::theme::{LayoutStyle, ThemePalette};
+use crate::ui::theme::{semibold_text, LayoutStyle, ThemePalette};
 use crate::ui::widgets::{action_pill_button, toggle_switch, ButtonColors};
 use crate::ui::WattPeekApp;
-use battmon_core::{AppConfig, DiagnosticSnapshot, UiLanguage, UiTheme};
+use battmon_core::{AppConfig, CloseAction, DiagnosticSnapshot, UiLanguage, UiTheme};
 #[cfg(target_os = "windows")]
-use battmon_core::{TaskbarPosition, TaskbarStyle};
+use battmon_core::{TaskbarMonitorMode, TaskbarPosition, TaskbarStyle};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Layout, Pos2, RichText, Sense, Stroke, Vec2,
 };
@@ -275,6 +275,32 @@ impl WattPeekApp {
                 self.client.set_autostart(auto);
             }
 
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(i18n::close_action_label(lang))
+                    .size(12.5)
+                    .color(pal.text),
+            );
+            ui.columns(3, |cols| {
+                let options = [
+                    (CloseAction::Ask, i18n::close_action_ask(lang)),
+                    (CloseAction::MinimizeToTray, i18n::close_action_tray(lang)),
+                    (CloseAction::Quit, i18n::close_action_quit(lang)),
+                ];
+                for (idx, (action, label)) in options.into_iter().enumerate() {
+                    let selected = cfg.close_action == action;
+                    let colors = if selected {
+                        ButtonColors::primary(pal)
+                    } else {
+                        ButtonColors::neutral(pal)
+                    };
+                    let w = cols[idx].available_width();
+                    if action_pill_button(&mut cols[idx], style, label, colors, Some(w)).clicked() {
+                        self.client.update_config(|c| c.close_action = action);
+                    }
+                }
+            });
+
             #[cfg(target_os = "windows")]
             {
                 ui.add_space(2.0);
@@ -294,12 +320,59 @@ impl WattPeekApp {
                     style.panel_frame(pal, true).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
 
-                        ui.label(
-                            RichText::new(i18n::taskbar_position_header(lang))
-                                .size(11.0)
-                                .strong()
-                                .color(pal.muted),
-                        );
+                        ui.label(semibold_text(
+                            i18n::taskbar_monitors_header(lang),
+                            11.0,
+                            pal.muted,
+                        ));
+
+                        ui.columns(3, |cols| {
+                            let options = [
+                                (
+                                    TaskbarMonitorMode::Primary,
+                                    i18n::taskbar_mon_primary(lang),
+                                    None,
+                                ),
+                                (TaskbarMonitorMode::All, i18n::taskbar_mon_all(lang), None),
+                                (
+                                    TaskbarMonitorMode::SecondaryOnly,
+                                    i18n::taskbar_mon_secondary(lang),
+                                    Some(i18n::taskbar_mon_secondary_tooltip(lang)),
+                                ),
+                            ];
+                            for (idx, (mode, label, tip)) in options.into_iter().enumerate() {
+                                let selected = cfg.taskbar_monitors == mode;
+                                let colors = if selected {
+                                    ButtonColors::primary(pal)
+                                } else {
+                                    ButtonColors::neutral(pal)
+                                };
+                                let w = cols[idx].available_width();
+                                let mut resp = action_pill_button(
+                                    &mut cols[idx],
+                                    style,
+                                    label,
+                                    colors,
+                                    Some(w),
+                                );
+                                if let Some(t) = tip {
+                                    resp = resp.on_hover_text(t);
+                                }
+                                if resp.clicked() {
+                                    self.client.update_config(|c| c.taskbar_monitors = mode);
+                                }
+                            }
+                        });
+
+                        ui.add_space(2.0);
+                        LayoutStyle::draw_divider(ui, pal);
+                        ui.add_space(2.0);
+
+                        ui.label(semibold_text(
+                            i18n::taskbar_position_header(lang),
+                            11.0,
+                            pal.muted,
+                        ));
 
                         ui.columns(2, |cols| {
                             let options = [
@@ -365,12 +438,11 @@ impl WattPeekApp {
                         LayoutStyle::draw_divider(ui, pal);
                         ui.add_space(2.0);
 
-                        ui.label(
-                            RichText::new(i18n::taskbar_style_label(lang))
-                                .size(11.0)
-                                .strong()
-                                .color(pal.muted),
-                        );
+                        ui.label(semibold_text(
+                            i18n::taskbar_style_label(lang),
+                            11.0,
+                            pal.muted,
+                        ));
 
                         let style_rows = [
                             [
@@ -432,12 +504,11 @@ impl WattPeekApp {
                 ui.add_space(4.0);
                 style.panel_frame(pal, true).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 7.0;
-                    ui.label(
-                        RichText::new(i18n::dev_section_header(lang))
-                            .size(11.5)
-                            .strong()
-                            .color(pal.muted),
-                    );
+                    ui.label(semibold_text(
+                        i18n::dev_section_header(lang),
+                        11.5,
+                        pal.muted,
+                    ));
 
                     let mut demo = cfg.demo_mode;
                     if toggle_switch(ui, pal, style, i18n::demo_mode_label(lang), &mut demo) {
@@ -452,12 +523,7 @@ impl WattPeekApp {
                                 .color(pal.text),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{low_thresh}%"))
-                                    .size(13.0)
-                                    .strong()
-                                    .color(pal.primary),
-                            );
+                            ui.label(semibold_text(format!("{low_thresh}%"), 13.0, pal.primary));
                         });
                     });
                     ui.scope(|ui| {

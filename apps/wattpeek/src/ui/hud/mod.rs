@@ -3,8 +3,8 @@ mod devices;
 use crate::i18n;
 use crate::ipc::{ClientMsg, UpdateInfo, UpdateStatus};
 use crate::ui::icons::HeaderIcon;
-use crate::ui::theme::{LayoutStyle, ThemePalette};
-use crate::ui::widgets::{action_pill_button, header_icon_button, ButtonColors};
+use crate::ui::theme::{semibold_text, LayoutStyle, ThemePalette};
+use crate::ui::widgets::{action_pill_button, custom_checkbox, header_icon_button, ButtonColors};
 #[cfg(target_os = "windows")]
 use crate::ui::widgets::{header_chevron_button, toggle_switch};
 use crate::ui::WattPeekApp;
@@ -47,10 +47,7 @@ impl WattPeekApp {
                 ui.add(egui::Image::new((tex.id(), Vec2::splat(22.0))));
                 ui.add_space(2.0);
             }
-            let title_rt = RichText::new("WattPeek")
-                .size(17.0)
-                .strong()
-                .color(pal.text);
+            let title_rt = semibold_text("WattPeek", 17.0, pal.text);
             ui.add(egui::Label::new(title_rt).selectable(false));
 
             let lang = cfg.language;
@@ -63,11 +60,11 @@ impl WattPeekApp {
                     style,
                     HeaderIcon::Close,
                     false,
-                    i18n::tooltip_close(lang),
+                    i18n::tooltip_close_action(lang, cfg.close_action),
                 );
                 control_rects.push(close_btn.rect);
                 if close_btn.clicked() {
-                    self.show_close_modal = true;
+                    self.request_close(ui.ctx(), cfg.close_action);
                 }
                 let settings_btn = header_icon_button(
                     ui,
@@ -157,7 +154,7 @@ impl WattPeekApp {
                     style,
                     HeaderIcon::MiniBar(cfg.mini_position),
                     cfg.mini_mode,
-                    i18n::tooltip_mini_bar(lang),
+                    i18n::tooltip_mini_bar(lang, cfg.mini_mode),
                 );
                 (chevron, main)
             })
@@ -360,79 +357,159 @@ impl WattPeekApp {
                     Color32::from_rgba_unmultiplied(8, 10, 14, 195),
                 );
 
-                let modal_rect =
-                    Rect::from_center_size(full_rect.center(), Vec2::new(290.0, 128.0));
+                let modal_w = 296.0_f32;
+                let modal_max_rect = Rect::from_center_size(
+                    full_rect.center(),
+                    Vec2::new(modal_w, full_rect.height().min(260.0)),
+                );
+
+                let frame_resp = ui
+                    .scope_builder(
+                        egui::UiBuilder::new().max_rect(modal_max_rect),
+                        |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(
+                                    ((ui.available_height() - 146.0).max(0.0)) * 0.5,
+                                );
+                                Frame::NONE
+                                    .fill(pal.card)
+                                    .stroke(Stroke::new(1.0_f32, pal.border))
+                                    .corner_radius(CornerRadius::same(14))
+                                    .inner_margin(Margin::symmetric(18, 16))
+                                    .show(ui, |ui| {
+                                        ui.set_width(modal_w - 36.0);
+                                        ui.with_layout(
+                                            Layout::top_down(Align::Min),
+                                            |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(semibold_text(
+                                                        i18n::close_modal_title(lang),
+                                                        15.0,
+                                                        pal.text,
+                                                    ));
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            let btn_style = LayoutStyle {
+                                                                icon_btn_size: 24.0,
+                                                                ..style
+                                                            };
+                                                            if header_icon_button(
+                                                                ui,
+                                                                pal,
+                                                                btn_style,
+                                                                HeaderIcon::Close,
+                                                                false,
+                                                                i18n::rename_cancel(lang),
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                self.show_close_modal = false;
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                                ui.add_space(12.0);
+                                                custom_checkbox(
+                                                    ui,
+                                                    pal,
+                                                    &mut self.close_remember,
+                                                    i18n::close_modal_remember(lang),
+                                                );
+                                                ui.add_space(12.0);
+                                                LayoutStyle::draw_divider(ui, pal);
+                                                ui.add_space(12.0);
+
+                                                ui.columns(2, |cols| {
+                                                    cols[0].spacing_mut().item_spacing.x = 8.0;
+                                                    let w = cols[0].available_width();
+                                                    if action_pill_button(
+                                                        &mut cols[0],
+                                                        style,
+                                                        i18n::minimize_to_tray(lang),
+                                                        ButtonColors::primary(pal),
+                                                        Some(w),
+                                                    )
+                                                    .on_hover_text(i18n::esc_hide_to_tray(lang))
+                                                    .clicked()
+                                                    {
+                                                        if self.close_remember {
+                                                            self.client.update_config(|c| {
+                                                                c.close_action = battmon_core::CloseAction::MinimizeToTray;
+                                                            });
+                                                        }
+                                                        if self
+                                                            .client
+                                                            .snapshot()
+                                                            .mini_repositioning
+                                                        {
+                                                            self.client.send(
+                                                                ClientMsg::SetMiniReposition(false),
+                                                            );
+                                                        }
+                                                        self.show_close_modal = false;
+                                                        self.client.send(ClientMsg::HideToTray);
+                                                        ctx.send_viewport_cmd(
+                                                            ViewportCommand::Close,
+                                                        );
+                                                    }
+
+                                                    let exit_colors = if pal.is_light {
+                                                        ButtonColors {
+                                                            bg: pal.btn_bg,
+                                                            hover: Color32::from_rgb(254, 226, 226),
+                                                            border: pal.border,
+                                                            fg: Color32::from_rgb(185, 28, 28),
+                                                        }
+                                                    } else {
+                                                        ButtonColors {
+                                                            bg: pal.btn_bg,
+                                                            hover: Color32::from_rgb(98, 42, 54),
+                                                            border: pal.border,
+                                                            fg: Color32::from_rgb(253, 164, 175),
+                                                        }
+                                                    };
+                                                    let w2 = cols[1].available_width();
+                                                    if action_pill_button(
+                                                        &mut cols[1],
+                                                        style,
+                                                        i18n::exit_app(lang),
+                                                        exit_colors,
+                                                        Some(w2),
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        if self.close_remember {
+                                                            self.client.update_config(|c| {
+                                                                c.close_action =
+                                                                    battmon_core::CloseAction::Quit;
+                                                            });
+                                                        }
+                                                        self.show_close_modal = false;
+                                                        self.client.send(ClientMsg::QuitAll);
+                                                        ctx.send_viewport_cmd(
+                                                            ViewportCommand::Close,
+                                                        );
+                                                    }
+                                                });
+                                            },
+                                        );
+                                    })
+                                    .response
+                                    .rect
+                            })
+                            .inner
+                        },
+                    )
+                    .inner;
 
                 if backdrop_resp.clicked() {
                     if let Some(pos) = backdrop_resp.interact_pointer_pos() {
-                        if !modal_rect.contains(pos) {
+                        if !frame_resp.contains(pos) {
                             self.show_close_modal = false;
-                            return;
                         }
                     }
                 }
-
-                ui.scope_builder(egui::UiBuilder::new().max_rect(modal_rect), |ui| {
-                    Frame::NONE
-                        .fill(pal.card_hover)
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(style.panel_radius.max(4)))
-                        .inner_margin(Margin::symmetric(16, 16))
-                        .show(ui, |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new(i18n::close_modal_title(lang))
-                                        .size(14.5)
-                                        .strong()
-                                        .color(pal.text),
-                                );
-                                ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new(i18n::close_modal_desc(lang))
-                                        .size(11.0)
-                                        .color(pal.muted),
-                                );
-                                ui.add_space(16.0);
-
-                                ui.columns(2, |cols| {
-                                    let w = cols[0].available_width();
-                                    if action_pill_button(
-                                        &mut cols[0],
-                                        style,
-                                        i18n::minimize_to_tray(lang),
-                                        ButtonColors::primary(pal),
-                                        Some(w),
-                                    )
-                                    .on_hover_text(i18n::esc_hide_to_tray(lang))
-                                    .clicked()
-                                    {
-                                        self.show_close_modal = false;
-                                        self.client.send(ClientMsg::HideToTray);
-                                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                                    }
-
-                                    let w2 = cols[1].available_width();
-                                    if action_pill_button(
-                                        &mut cols[1],
-                                        style,
-                                        i18n::exit_app(lang),
-                                        ButtonColors {
-                                            bg: Color32::from_rgb(74, 34, 44),
-                                            hover: Color32::from_rgb(98, 42, 54),
-                                            border: Color32::from_rgb(168, 68, 86),
-                                            fg: Color32::from_rgb(253, 164, 175),
-                                        },
-                                        Some(w2),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.client.send(ClientMsg::QuitAll);
-                                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                                    }
-                                });
-                            });
-                        });
-                });
             });
     }
 }

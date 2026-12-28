@@ -210,3 +210,154 @@ pub(super) fn render_app_logo_charging_rgba(light_surface: bool) -> (Vec<u8>, u3
     }
     (rgba, w, h)
 }
+
+/// Area-integration downscaler in premultiplied RGBA so 64x64 icons stay razor sharp
+/// at exact Windows tray DPI sizes (16, 20, 24, 32 px).
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn resize_rgba_area(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Vec<u8> {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return Vec::new();
+    }
+    let dst_w = dst_w.min(256);
+    let dst_h = dst_h.min(256);
+    let Some(expected_src) = (src_w as usize)
+        .checked_mul(src_h as usize)
+        .and_then(|n| n.checked_mul(4))
+    else {
+        return Vec::new();
+    };
+    if src.len() != expected_src {
+        return Vec::new();
+    }
+    if src_w == dst_w && src_h == dst_h {
+        return src.to_vec();
+    }
+
+    let Some(out_len) = (dst_w as usize)
+        .checked_mul(dst_h as usize)
+        .and_then(|n| n.checked_mul(4))
+    else {
+        return Vec::new();
+    };
+    let mut out = vec![0u8; out_len];
+    let scale_x = src_w as f32 / dst_w as f32;
+    let scale_y = src_h as f32 / dst_h as f32;
+
+    for dy in 0..dst_h {
+        let sy0 = dy as f32 * scale_y;
+        let sy1 = (dy + 1) as f32 * scale_y;
+        let iy0 = (sy0.floor() as u32).min(src_h);
+        let iy1 = (sy1.ceil() as u32).min(src_h);
+
+        for dx in 0..dst_w {
+            let sx0 = dx as f32 * scale_x;
+            let sx1 = (dx + 1) as f32 * scale_x;
+            let ix0 = (sx0.floor() as u32).min(src_w);
+            let ix1 = (sx1.ceil() as u32).min(src_w);
+
+            let mut acc_r = 0.0_f32;
+            let mut acc_g = 0.0_f32;
+            let mut acc_b = 0.0_f32;
+            let mut acc_a = 0.0_f32;
+            let mut weight_sum = 0.0_f32;
+
+            for sy in iy0..iy1 {
+                let wy = (sy1.min((sy + 1) as f32) - sy0.max(sy as f32)).max(0.0);
+                for sx in ix0..ix1 {
+                    let wx = (sx1.min((sx + 1) as f32) - sx0.max(sx as f32)).max(0.0);
+                    let w = wx * wy;
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let idx = ((sy as usize) * (src_w as usize) + (sx as usize)) * 4;
+                    let a = src[idx + 3] as f32 / 255.0;
+                    acc_r += (src[idx] as f32) * a * w;
+                    acc_g += (src[idx + 1] as f32) * a * w;
+                    acc_b += (src[idx + 2] as f32) * a * w;
+                    acc_a += a * w;
+                    weight_sum += w;
+                }
+            }
+
+            let out_idx = ((dy as usize) * (dst_w as usize) + (dx as usize)) * 4;
+            if weight_sum > 0.0 && acc_a > 1e-6 {
+                let avg_a = (acc_a / weight_sum).clamp(0.0, 1.0);
+                out[out_idx] = (acc_r / acc_a).round().clamp(0.0, 255.0) as u8;
+                out[out_idx + 1] = (acc_g / acc_a).round().clamp(0.0, 255.0) as u8;
+                out[out_idx + 2] = (acc_b / acc_a).round().clamp(0.0, 255.0) as u8;
+                out[out_idx + 3] = (avg_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn render_tray_logo_sized(
+    rgba: &[u8],
+    w: u32,
+    h: u32,
+    target_size: u32,
+) -> (Vec<u8>, u32, u32) {
+    let target = target_size.clamp(1, 256);
+    if w == target && h == target {
+        return (rgba.to_vec(), w, h);
+    }
+    let resized = resize_rgba_area(rgba, w, h, target, target);
+    if resized.is_empty() {
+        (rgba.to_vec(), w, h)
+    } else {
+        (resized, target, target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resize_rgba_area;
+
+    #[test]
+    fn resize_rgba_area_downscales_cleanly_and_preserves_colors() {
+        let mut solid = Vec::with_capacity(64 * 64 * 4);
+        for _ in 0..(64 * 64) {
+            solid.extend_from_slice(&[20, 184, 166, 255]);
+        }
+        for target in [20u32, 16u32, 24u32] {
+            let out = resize_rgba_area(&solid, 64, 64, target, target);
+            assert_eq!(out.len(), (target * target * 4) as usize);
+            for px in out.as_chunks::<4>().0 {
+                assert_eq!(*px, [20, 184, 166, 255]);
+            }
+        }
+
+        let clear = vec![0u8; 64 * 64 * 4];
+        let out_clear = resize_rgba_area(&clear, 64, 64, 20, 20);
+        assert_eq!(out_clear.len(), 20 * 20 * 4);
+        assert!(out_clear.iter().all(|&b| b == 0));
+
+        assert!(resize_rgba_area(&solid, 64, 64, 0, 20).is_empty());
+        assert!(resize_rgba_area(&[0u8; 8], 64, 64, 20, 20).is_empty());
+    }
+
+    #[test]
+    fn resize_rgba_area_premultiplies_without_dark_or_bright_halo() {
+        let mut src = vec![0u8; 4 * 4 * 4];
+        for y in 0..4 {
+            for x in 0..4 {
+                let idx = (y * 4 + x) * 4;
+                if x < 2 {
+                    src[idx..idx + 4].copy_from_slice(&[240, 0, 0, 255]);
+                } else {
+                    src[idx..idx + 4].copy_from_slice(&[255, 255, 255, 0]);
+                }
+            }
+        }
+        let out = resize_rgba_area(&src, 4, 4, 1, 1);
+        assert_eq!(out, vec![240, 0, 0, 128]);
+    }
+}

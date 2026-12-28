@@ -10,12 +10,12 @@ use crate::ipc::HudClient;
 use battmon_core::UiTheme;
 use eframe::egui::{
     self, Align, CursorIcon, FontData, FontDefinitions, FontFamily, Frame, Layout, Margin, Pos2,
-    Rect, ResizeDirection, RichText, Stroke, Vec2, ViewportCommand,
+    Rect, ResizeDirection, Stroke, Vec2, ViewportCommand,
 };
 use std::sync::Arc;
 #[cfg(target_os = "windows")]
-pub(crate) use theme::{overlay_theme_rgb, OverlayThemeRgb};
-use theme::{LayoutStyle, ThemePalette};
+pub(crate) use theme::{flyout_theme_rgb, overlay_theme_rgb, FlyoutThemeRgb, OverlayThemeRgb};
+use theme::{semibold_text, LayoutStyle, ThemePalette};
 use widgets::{action_pill_button, ButtonColors, SmoothScrollState};
 use win32_window::apply_win32_hud_style;
 
@@ -32,6 +32,7 @@ pub struct WattPeekApp {
     show_diagnostics: bool,
     diag_copied_until: Option<f64>,
     show_close_modal: bool,
+    close_remember: bool,
     pub(super) rename_modal: Option<RenameModalState>,
     applied_theme: Option<UiTheme>,
     logo_texture: Option<egui::TextureHandle>,
@@ -119,6 +120,7 @@ impl WattPeekApp {
             show_diagnostics: false,
             diag_copied_until: None,
             show_close_modal: false,
+            close_remember: false,
             rename_modal: None,
             applied_theme: Some(initial_resolved),
             logo_texture,
@@ -133,6 +135,31 @@ impl WattPeekApp {
             pending_hud_resize: false,
             initial_win32_applied: false,
             hud_hwnd: win32_window::extract_win32_hwnd(cc),
+        }
+    }
+
+    pub(in crate::ui) fn request_close(
+        &mut self,
+        ctx: &egui::Context,
+        action: battmon_core::CloseAction,
+    ) {
+        match action {
+            battmon_core::CloseAction::Ask => {
+                self.close_remember = false;
+                self.show_close_modal = true;
+            }
+            battmon_core::CloseAction::MinimizeToTray => {
+                if self.client.snapshot().mini_repositioning {
+                    self.client
+                        .send(crate::ipc::ClientMsg::SetMiniReposition(false));
+                }
+                self.client.send(crate::ipc::ClientMsg::HideToTray);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            battmon_core::CloseAction::Quit => {
+                self.client.send(crate::ipc::ClientMsg::QuitAll);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
         }
     }
 
@@ -245,21 +272,36 @@ fn configure_visuals(ctx: &egui::Context, theme: UiTheme) {
 fn install_cyrillic_font(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
-        "liberation".to_owned(),
+        "golos_regular".to_owned(),
         Arc::new(FontData::from_static(include_bytes!(
-            "../../assets/LiberationSans-Regular.ttf"
+            "../../assets/GolosText-Regular.ttf"
         ))),
     );
+    fonts.font_data.insert(
+        "golos_semibold".to_owned(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../assets/GolosText-SemiBold.ttf"
+        ))),
+    );
+    let fallback_tail = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let prop = fonts.families.entry(FontFamily::Proportional).or_default();
+    prop.insert(0, "golos_regular".to_owned());
+
+    let mut semibold = vec!["golos_semibold".to_owned(), "golos_regular".to_owned()];
+    semibold.extend(fallback_tail);
     fonts
         .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "liberation".to_owned());
+        .insert(FontFamily::Name("semibold".into()), semibold);
+
     fonts
         .families
         .entry(FontFamily::Monospace)
         .or_default()
-        .push("liberation".to_owned());
+        .push("golos_regular".to_owned());
     ctx.set_fonts(fonts);
 }
 
@@ -280,7 +322,8 @@ impl eframe::App for WattPeekApp {
             && !self.client.is_closing()
         {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.show_close_modal = true;
+            let action = self.client.snapshot().config.close_action;
+            self.request_close(ctx, action);
         }
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -370,12 +413,7 @@ impl eframe::App for WattPeekApp {
                             self.recording_hotkey = false;
                         }
                         ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(i18n::tooltip_settings(lang))
-                                .size(13.0)
-                                .strong()
-                                .color(pal.text),
-                        );
+                        ui.label(semibold_text(i18n::tooltip_settings(lang), 13.5, pal.text));
                     });
                     ui.add_space(8.0);
 

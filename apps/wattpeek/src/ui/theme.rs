@@ -197,6 +197,34 @@ pub(crate) fn overlay_theme_rgb(theme: UiTheme) -> OverlayThemeRgb {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FlyoutThemeRgb {
+    pub is_light: bool,
+    pub shell: [u8; 3],
+    pub card_hover: [u8; 3],
+    pub border: [u8; 3],
+    pub text: [u8; 3],
+    pub muted: [u8; 3],
+    pub bar_track: [u8; 3],
+    pub primary: [u8; 3],
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn flyout_theme_rgb(theme: UiTheme) -> FlyoutThemeRgb {
+    let p = ThemePalette::from_theme(theme);
+    FlyoutThemeRgb {
+        is_light: p.is_light,
+        shell: [p.shell.r(), p.shell.g(), p.shell.b()],
+        card_hover: [p.card_hover.r(), p.card_hover.g(), p.card_hover.b()],
+        border: [p.border.r(), p.border.g(), p.border.b()],
+        text: [p.text.r(), p.text.g(), p.text.b()],
+        muted: [p.muted.r(), p.muted.g(), p.muted.b()],
+        bar_track: [p.bar_track.r(), p.bar_track.g(), p.bar_track.b()],
+        primary: [p.primary.r(), p.primary.g(), p.primary.b()],
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct LayoutStyle {
     pub(super) panel_radius: u8,
@@ -235,6 +263,13 @@ impl LayoutStyle {
             Color32::from_rgba_unmultiplied(pal.border.r(), pal.border.g(), pal.border.b(), 140),
         );
     }
+}
+
+pub(super) fn semibold_text(text: impl Into<String>, size: f32, color: Color32) -> egui::RichText {
+    egui::RichText::new(text)
+        .family(egui::FontFamily::Name("semibold".into()))
+        .size(size)
+        .color(color)
 }
 
 pub(super) fn level_color(

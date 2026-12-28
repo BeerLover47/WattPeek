@@ -9,10 +9,10 @@ mod platform {
     use super::*;
     use crate::i18n;
     use crate::taskbar_widget::{
-        composite_gdi_text, create_segoe_font, draw_category_icon, draw_charging_bolt,
-        draw_vertical_divider, measure_single_text, measure_texts, overflow_badge_fg,
-        present_layered_bitmap, resolve_item_palette, sd_rounded_box, sd_segment, wide_null,
-        window_dpi, Canvas, WidgetItem,
+        draw_category_icon, draw_charging_bolt, draw_text, draw_vertical_divider,
+        measure_item_texts, measure_text, overflow_badge_fg, present_layered_bitmap,
+        resolve_item_palette, sd_rounded_box, sd_segment, wide_null, window_dpi, Canvas, TextStyle,
+        TextWeight, WidgetItem,
     };
     use crate::ui::{overlay_theme_rgb, OverlayThemeRgb};
     use battmon_core::{ChargingState, DeviceBattery, OverlayPosition, UiLanguage};
@@ -22,8 +22,8 @@ mod platform {
     use tracing::{info, warn};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, MonitorFromPoint,
-        ReleaseDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+        CreateCompatibleDC, DeleteDC, GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -35,9 +35,10 @@ mod platform {
         RegisterClassExW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
         TranslateMessage, GWLP_USERDATA, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST,
         IDC_HAND, IDC_SIZEALL, MSG, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_SHOWWINDOW, SW_HIDE, WM_APP, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_NCHITTEST, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        SWP_SHOWWINDOW, SW_HIDE, WM_APP, WM_CAPTURECHANGED, WM_DISPLAYCHANGE, WM_DPICHANGED,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_SETCURSOR, WM_SETTINGCHANGE,
+        WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     const WM_OVERLAY_REFRESH: u32 = WM_APP + 3;
@@ -320,8 +321,14 @@ mod platform {
         let bolt_gap = (2.0 * s).round() as i32;
         let sep_h = (12.0 * s).round() as i32;
         let lock_sz = (20.0 * s).round() as i32;
-        let font_px = (12.5 * s).round() as i32;
-        let small_font_px = (11.5 * s).round() as i32;
+        let pct_style = TextStyle {
+            px: 12.5 * s,
+            weight: TextWeight::SemiBold,
+        };
+        let small_style = TextStyle {
+            px: 11.5 * s,
+            weight: TextWeight::Regular,
+        };
 
         unsafe {
             let screen_dc = GetDC(null_mut());
@@ -333,28 +340,12 @@ mod platform {
                 return None;
             }
 
-            let font = create_segoe_font(font_px);
-            let small_font = create_segoe_font(small_font_px);
-            if font.is_null() || small_font.is_null() {
-                if !font.is_null() {
-                    DeleteObject(font);
-                }
-                if !small_font.is_null() {
-                    DeleteObject(small_font);
-                }
-                DeleteDC(mem_dc);
-                if !screen_dc.is_null() {
-                    ReleaseDC(null_mut(), screen_dc);
-                }
-                return None;
-            }
-
-            let texts = measure_texts(mem_dc, font, params.items);
+            let texts = measure_item_texts(mem_dc, pct_style, params.items);
             let empty_text = i18n::mini_empty(params.lang);
-            let (empty_w, empty_h) = measure_single_text(mem_dc, small_font, empty_text);
+            let (empty_w, empty_h) = measure_text(mem_dc, small_style, empty_text);
             let badge = if params.overflow_count > 0 {
                 let label = format!("+{}", params.overflow_count);
-                let (bw, bh) = measure_single_text(mem_dc, small_font, &label);
+                let (bw, bh) = measure_text(mem_dc, small_style, &label);
                 Some((label, bw, bh))
             } else {
                 None
@@ -403,8 +394,6 @@ mod platform {
                 .checked_mul(height as usize)
                 .and_then(|n| n.checked_mul(4));
             let Some(byte_len) = byte_len else {
-                DeleteObject(font);
-                DeleteObject(small_font);
                 DeleteDC(mem_dc);
                 if !screen_dc.is_null() {
                     ReleaseDC(null_mut(), screen_dc);
@@ -432,10 +421,10 @@ mod platform {
                 let mut x = pad_x;
                 if params.items.is_empty() {
                     let ty = (height.saturating_sub(empty_h)) / 2;
-                    composite_gdi_text(
+                    draw_text(
                         &mut canvas,
                         screen_dc,
-                        small_font,
+                        small_style,
                         empty_text,
                         (x, ty),
                         (empty_w, empty_h),
@@ -493,10 +482,10 @@ mod platform {
                         x = x.saturating_add(icon_sz).saturating_add(icon_text_gap);
 
                         let ty = (height.saturating_sub(*th)) / 2;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            font,
+                            pct_style,
                             text,
                             (x, ty),
                             (*tw, *th),
@@ -515,10 +504,10 @@ mod platform {
                     if let Some((badge_text, bw, bh)) = &badge {
                         x = x.saturating_add(item_gap);
                         let by = (height.saturating_sub(*bh)) / 2;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            small_font,
+                            small_style,
                             badge_text,
                             (x, by),
                             (*bw, *bh),
@@ -542,8 +531,6 @@ mod platform {
             let presented =
                 present_layered_bitmap(hwnd, mem_dc, width, height, win_x, win_y, &pixels);
 
-            DeleteObject(font);
-            DeleteObject(small_font);
             DeleteDC(mem_dc);
             if !screen_dc.is_null() {
                 ReleaseDC(null_mut(), screen_dc);
@@ -820,7 +807,13 @@ mod platform {
     ) -> LRESULT {
         let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<OverlayState>;
         match msg {
-            WM_TIMER | WM_OVERLAY_REFRESH => {
+            WM_TIMER | WM_OVERLAY_REFRESH | WM_DPICHANGED | WM_DISPLAYCHANGE => {
+                if let Some(cell) = state_ptr.as_ref() {
+                    refresh_overlay(cell, hwnd);
+                }
+                0
+            }
+            WM_SETTINGCHANGE if crate::taskbar_widget::is_relevant_setting_change(wparam) => {
                 if let Some(cell) = state_ptr.as_ref() {
                     refresh_overlay(cell, hwnd);
                 }

@@ -9,8 +9,14 @@ fn tr(lang: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
 }
 
 // Header
-pub fn tooltip_close(lang: UiLanguage) -> &'static str {
-    tr(lang, "Minimize or exit", "Свернуть или закрыть")
+pub fn tooltip_close_action(lang: UiLanguage, action: battmon_core::CloseAction) -> &'static str {
+    match action {
+        battmon_core::CloseAction::Ask => tr(lang, "Minimize or exit", "Свернуть или закрыть"),
+        battmon_core::CloseAction::MinimizeToTray => {
+            tr(lang, "Minimize to tray", "Свернуть в трей")
+        }
+        battmon_core::CloseAction::Quit => tr(lang, "Exit WattPeek", "Выйти из WattPeek"),
+    }
 }
 
 pub fn tooltip_settings(lang: UiLanguage) -> &'static str {
@@ -27,11 +33,7 @@ pub fn refresh_button(lang: UiLanguage) -> &'static str {
 
 #[cfg(target_os = "windows")]
 pub fn tooltip_mini_bar_position(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "Mini-bar settings & position (right-click the icon also works)",
-        "Настройки и позиция мини-бара (или ПКМ по иконке)",
-    )
+    tr(lang, "Mini-bar position", "Позиция мини-бара")
 }
 
 #[cfg(target_os = "windows")]
@@ -74,12 +76,12 @@ pub fn back_button(lang: UiLanguage) -> &'static str {
 }
 
 #[cfg(target_os = "windows")]
-pub fn tooltip_mini_bar(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "Toggle mini-bar overlay (click-through, game-safe)",
-        "Вкл/выкл мини-бар оверлей (пропускает мышь, безопасно для игр)",
-    )
+pub fn tooltip_mini_bar(lang: UiLanguage, active: bool) -> &'static str {
+    if active {
+        tr(lang, "Hide mini-bar", "Скрыть мини-бар")
+    } else {
+        tr(lang, "Show mini-bar", "Показать мини-бар")
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -129,6 +131,35 @@ pub fn taskbar_pos_near_tray(lang: UiLanguage) -> &'static str {
 #[cfg(target_os = "windows")]
 pub fn taskbar_pos_custom(lang: UiLanguage) -> &'static str {
     tr(lang, "Custom", "Своя")
+}
+
+#[cfg(target_os = "windows")]
+pub fn taskbar_monitors_header(lang: UiLanguage) -> &'static str {
+    tr(lang, "MONITORS", "МОНИТОРЫ")
+}
+
+#[cfg(target_os = "windows")]
+pub fn taskbar_mon_primary(lang: UiLanguage) -> &'static str {
+    tr(lang, "Primary", "Основной")
+}
+
+#[cfg(target_os = "windows")]
+pub fn taskbar_mon_all(lang: UiLanguage) -> &'static str {
+    tr(lang, "All", "Все")
+}
+
+#[cfg(target_os = "windows")]
+pub fn taskbar_mon_secondary(lang: UiLanguage) -> &'static str {
+    tr(lang, "Extra", "Доп.")
+}
+
+#[cfg(target_os = "windows")]
+pub fn taskbar_mon_secondary_tooltip(lang: UiLanguage) -> &'static str {
+    tr(
+        lang,
+        "Show only on secondary monitors",
+        "Показывать только на дополнительных мониторах",
+    )
 }
 
 #[cfg(target_os = "windows")]
@@ -406,15 +437,7 @@ pub fn footer_devices_count(lang: UiLanguage, count: usize, demo_mode: bool) -> 
 
 // Close modal
 pub fn close_modal_title(lang: UiLanguage) -> &'static str {
-    tr(lang, "Minimize or exit?", "Скрыть или завершить?")
-}
-
-pub fn close_modal_desc(lang: UiLanguage) -> &'static str {
-    tr(
-        lang,
-        "WattPeek will keep monitoring battery levels in the tray.",
-        "В трее приложение продолжит следить за зарядом.",
-    )
+    tr(lang, "Close WattPeek?", "Закрыть WattPeek?")
 }
 
 pub fn minimize_to_tray(lang: UiLanguage) -> &'static str {
@@ -422,7 +445,27 @@ pub fn minimize_to_tray(lang: UiLanguage) -> &'static str {
 }
 
 pub fn exit_app(lang: UiLanguage) -> &'static str {
-    tr(lang, "Exit", "Завершить")
+    tr(lang, "Exit", "Выход")
+}
+
+pub fn close_modal_remember(lang: UiLanguage) -> &'static str {
+    tr(lang, "Don't ask again", "Больше не спрашивать")
+}
+
+pub fn close_action_label(lang: UiLanguage) -> &'static str {
+    tr(lang, "When closing window", "При закрытии окна")
+}
+
+pub fn close_action_ask(lang: UiLanguage) -> &'static str {
+    tr(lang, "Ask", "Спрашивать")
+}
+
+pub fn close_action_tray(lang: UiLanguage) -> &'static str {
+    tr(lang, "Tray", "В трей")
+}
+
+pub fn close_action_quit(lang: UiLanguage) -> &'static str {
+    tr(lang, "Exit", "Выход")
 }
 
 // Tray
@@ -434,28 +477,30 @@ pub fn tray_no_devices_found(lang: UiLanguage) -> &'static str {
     tr(lang, "No devices found", "Устройства не найдены")
 }
 
+#[cfg(target_os = "linux")]
 pub fn tray_charging(lang: UiLanguage) -> &'static str {
     tr(lang, "charging", "заряжается")
 }
 
 pub fn tray_hide_to_tray(lang: UiLanguage) -> &'static str {
-    tr(lang, "Hide to tray", "Скрыть в трей")
+    tr(lang, "Hide", "Скрыть")
 }
 
 #[cfg(target_os = "windows")]
 pub fn tray_show_overlay(lang: UiLanguage) -> &'static str {
-    tr(lang, "Show overlay", "Показать оверлей")
+    tr(lang, "Show mini-bar", "Показать мини-бар")
 }
 
 #[cfg(target_os = "windows")]
 pub fn tray_hide_overlay(lang: UiLanguage) -> &'static str {
-    tr(lang, "Hide overlay", "Скрыть оверлей")
+    tr(lang, "Hide mini-bar", "Скрыть мини-бар")
 }
 
 pub fn tray_show_window(lang: UiLanguage) -> &'static str {
-    tr(lang, "Show window", "Показать окно")
+    tr(lang, "Open", "Открыть")
 }
 
+#[cfg(target_os = "linux")]
 pub fn tray_refresh_now(lang: UiLanguage) -> &'static str {
     tr(lang, "Refresh now", "Обновить сейчас")
 }

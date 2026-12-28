@@ -287,9 +287,71 @@ fn harden_dll_search_order() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn enable_dpi_awareness() {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+
+    type SetProcessDpiAwarenessContextFn = unsafe extern "system" fn(*mut c_void) -> i32;
+    type SetProcessDpiAwarenessFn = unsafe extern "system" fn(i32) -> i32;
+    type SetProcessDpiAwareLegacyFn = unsafe extern "system" fn() -> i32;
+
+    const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: *mut c_void = -4isize as *mut c_void;
+    const PROCESS_PER_MONITOR_DPI_AWARE: i32 = 2;
+
+    unsafe {
+        let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        let h_user32 = GetModuleHandleW(user32.as_ptr());
+        if !h_user32.is_null() {
+            if let Some(proc) =
+                GetProcAddress(h_user32, c"SetProcessDpiAwarenessContext".as_ptr().cast())
+            {
+                let func: SetProcessDpiAwarenessContextFn = std::mem::transmute(proc);
+                if func(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 {
+                    return;
+                }
+            }
+        }
+
+        let shcore: Vec<u16> = "shcore.dll\0".encode_utf16().collect();
+        let h_shcore = LoadLibraryExW(
+            shcore.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+        if !h_shcore.is_null() {
+            let mut ok = false;
+            if let Some(proc) = GetProcAddress(h_shcore, c"SetProcessDpiAwareness".as_ptr().cast())
+            {
+                let func: SetProcessDpiAwarenessFn = std::mem::transmute(proc);
+                // S_OK (0) or E_ACCESSDENIED (already set)
+                let hr = func(PROCESS_PER_MONITOR_DPI_AWARE);
+                ok = hr == 0 || hr == -2147024891;
+            }
+            FreeLibrary(h_shcore);
+            if ok {
+                return;
+            }
+        }
+
+        if !h_user32.is_null() {
+            if let Some(proc) = GetProcAddress(h_user32, c"SetProcessDPIAware".as_ptr().cast()) {
+                let func: SetProcessDpiAwareLegacyFn = std::mem::transmute(proc);
+                let _ = func();
+            }
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
     #[cfg(target_os = "windows")]
-    harden_dll_search_order();
+    {
+        harden_dll_search_order();
+        enable_dpi_awareness();
+    }
 
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     let is_hud = raw_args.first().map(String::as_str) == Some("--hud");

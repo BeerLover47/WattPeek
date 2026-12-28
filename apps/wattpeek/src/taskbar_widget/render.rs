@@ -3,20 +3,23 @@ use super::layout::{
     TaskbarGeometry, TaskbarOrientation,
 };
 use super::{format_item_percent, wide_null, WidgetItem};
+use ab_glyph::{Font, PxScale, ScaleFont};
 use battmon_core::{ChargingState, DeviceCategory, TaskbarPosition, TaskbarStyle};
 use std::f32::consts::TAU;
 use std::ffi::c_void;
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, GetDC,
-    GetTextExtentPoint32W, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TextOutW,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, GdiFlush, GetDC,
+    GetTextExtentPoint32W, ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TextOutW,
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     BLENDFUNCTION, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, FF_SWISS,
-    FW_MEDIUM, HFONT, OUT_DEFAULT_PRECIS, TRANSPARENT,
+    FW_NORMAL, FW_SEMIBOLD, HFONT, OPAQUE, OUT_DEFAULT_PRECIS,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, UpdateLayeredWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, ULW_ALPHA,
+    SetWindowPos, UpdateLayeredWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSENDCHANGING,
+    SWP_SHOWWINDOW, ULW_ALPHA,
 };
 
 pub(super) struct RenderParams<'a> {
@@ -91,8 +94,14 @@ pub(crate) fn sd_rounded_box(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f3
 
 /// Evaluates anti-aliased coverage [0..1] for a device category glyph at normalized 24x24 coordinates.
 pub(super) fn eval_category_glyph(cat: DeviceCategory, px: f32, py: f32, aa: f32) -> f32 {
-    let stroke = |d: f32, half_w: f32| -> f32 { ((half_w + aa * 0.5 - d) / aa).clamp(0.0, 1.0) };
-    let fill = |d: f32| -> f32 { ((aa * 0.5 - d) / aa).clamp(0.0, 1.0) };
+    // Keep strokes at least ~1.05 physical pixels thick even inside tiny 11px ring icons.
+    let min_hw = 0.54 * aa;
+    let edge = (aa * 0.72).max(0.55);
+    let stroke = |d: f32, half_w: f32| -> f32 {
+        let hw = half_w.max(min_hw);
+        ((hw + edge * 0.5 - d) / edge).clamp(0.0, 1.0)
+    };
+    let fill = |d: f32| -> f32 { ((edge * 0.5 - d) / edge).clamp(0.0, 1.0) };
 
     let mut cov = 0.0_f32;
     match cat {
@@ -362,7 +371,7 @@ pub(super) fn draw_reposition_outline(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_battery_bar(
+pub(crate) fn draw_battery_bar(
     canvas: &mut Canvas<'_>,
     x0: i32,
     y0: i32,
@@ -424,7 +433,8 @@ pub(super) fn draw_mini_ring(
     track_alpha: f32,
     arc_fg: [u8; 3],
 ) {
-    let half_w = (stroke_w * 0.5).max(0.5);
+    let stroke_snapped = (stroke_w * 2.0).round().max(4.0) * 0.5;
+    let half_w = stroke_snapped * 0.5;
     let pad = radius + half_w + 2.0;
     let x_min = (cx - pad).floor() as i32;
     let x_max = (cx + pad).ceil() as i32;
@@ -447,13 +457,13 @@ pub(super) fn draw_mini_ring(
             let dist = dx.hypot(dy);
             let d_ring = (dist - radius).abs() - half_w;
 
-            let track_cov = (0.5 - d_ring).clamp(0.0, 1.0) * track_alpha;
+            let track_cov = ((0.4 - d_ring) / 0.8).clamp(0.0, 1.0) * track_alpha;
             if track_cov > 0.001 {
                 canvas.blend(x, y, track_fg, track_cov);
             }
 
             if pct >= 100 {
-                let arc_cov = (0.5 - d_ring).clamp(0.0, 1.0) * 0.96;
+                let arc_cov = ((0.4 - d_ring) / 0.8).clamp(0.0, 1.0) * 0.98;
                 if arc_cov > 0.001 {
                     canvas.blend(x, y, arc_fg, arc_cov);
                 }
@@ -470,7 +480,7 @@ pub(super) fn draw_mini_ring(
                     d0.min(d1)
                 };
                 let d_arc = d_center - half_w;
-                let arc_cov = (0.5 - d_arc).clamp(0.0, 1.0) * 0.96;
+                let arc_cov = ((0.4 - d_arc) / 0.8).clamp(0.0, 1.0) * 0.98;
                 if arc_cov > 0.001 {
                     canvas.blend(x, y, arc_fg, arc_cov);
                 }
@@ -492,7 +502,7 @@ pub(crate) fn draw_vertical_divider(
     }
 }
 
-pub(super) fn draw_horizontal_divider(
+pub(crate) fn draw_horizontal_divider(
     canvas: &mut Canvas<'_>,
     x0: i32,
     y: i32,
@@ -531,14 +541,69 @@ pub(crate) fn draw_charging_bolt(
     }
 }
 
-pub(crate) unsafe fn create_segoe_font(font_px: i32) -> HFONT {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextWeight {
+    Regular,
+    SemiBold,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TextStyle {
+    pub px: f32,
+    pub weight: TextWeight,
+}
+
+static GOLOS_REGULAR: OnceLock<Option<ab_glyph::FontRef<'static>>> = OnceLock::new();
+static GOLOS_SEMIBOLD: OnceLock<Option<ab_glyph::FontRef<'static>>> = OnceLock::new();
+
+fn golos_font(weight: TextWeight) -> Option<&'static ab_glyph::FontRef<'static>> {
+    match weight {
+        TextWeight::Regular => GOLOS_REGULAR
+            .get_or_init(|| {
+                ab_glyph::FontRef::try_from_slice(include_bytes!(
+                    "../../assets/GolosText-Regular.ttf"
+                ))
+                .ok()
+            })
+            .as_ref(),
+        TextWeight::SemiBold => GOLOS_SEMIBOLD
+            .get_or_init(|| {
+                ab_glyph::FontRef::try_from_slice(include_bytes!(
+                    "../../assets/GolosText-SemiBold.ttf"
+                ))
+                .ok()
+            })
+            .as_ref(),
+    }
+}
+
+fn safe_em_px(em_px: f32) -> f32 {
+    if em_px.is_finite() { em_px } else { 12.0 }.clamp(6.0, 256.0)
+}
+
+fn ab_px_scale(font: &ab_glyph::FontRef<'_>, em_px: f32) -> PxScale {
+    let em = font.units_per_em().unwrap_or(1000.0).max(1.0);
+    PxScale::from(safe_em_px(em_px) * (font.height_unscaled() / em))
+}
+
+fn can_use_ab_glyph(font: &ab_glyph::FontRef<'_>, text: &str) -> bool {
+    text.chars()
+        .take(256)
+        .all(|ch| matches!(ch, ' ' | '\u{00A0}') || font.glyph_id(ch).0 != 0)
+}
+
+unsafe fn create_fallback_gdi_font(style: TextStyle) -> HFONT {
     let face = wide_null("Segoe UI");
+    let weight = match style.weight {
+        TextWeight::Regular => FW_NORMAL as i32,
+        TextWeight::SemiBold => FW_SEMIBOLD as i32,
+    };
     CreateFontW(
-        -font_px,
+        -(safe_em_px(style.px).round() as i32),
         0,
         0,
         0,
-        FW_MEDIUM as i32,
+        weight,
         0,
         0,
         0,
@@ -551,17 +616,65 @@ pub(crate) unsafe fn create_segoe_font(font_px: i32) -> HFONT {
     )
 }
 
-pub(crate) unsafe fn measure_single_text(
-    mem_dc: *mut c_void,
-    font: HFONT,
-    text: &str,
-) -> (i32, i32) {
-    let old_font = SelectObject(mem_dc, font);
-    let utf16: Vec<u16> = text.encode_utf16().collect();
+fn encode_utf16_capped(text: &str, max_units: usize) -> Vec<u16> {
+    let mut out = Vec::new();
+    let mut buf = [0u16; 2];
+    for ch in text.chars() {
+        let encoded = ch.encode_utf16(&mut buf);
+        if out.len().saturating_add(encoded.len()) > max_units {
+            break;
+        }
+        out.extend_from_slice(encoded);
+    }
+    out
+}
+
+pub(crate) unsafe fn measure_text(mem_dc: *mut c_void, style: TextStyle, text: &str) -> (i32, i32) {
+    if let Some(font) = golos_font(style.weight) {
+        if can_use_ab_glyph(font, text) {
+            let px_scale = ab_px_scale(font, style.px);
+            let scaled = font.as_scaled(px_scale);
+            let mut caret_x = 0.0_f32;
+            let mut max_x = 0.0_f32;
+            let mut prev: Option<ab_glyph::GlyphId> = None;
+            for ch in text.chars().take(256) {
+                let id = font.glyph_id(ch);
+                if let Some(p) = prev {
+                    caret_x += scaled.kern(p, id);
+                }
+                let glyph = id.with_scale_and_position(px_scale, ab_glyph::point(caret_x, 0.0));
+                if let Some(outlined) = font.outline_glyph(glyph) {
+                    max_x = max_x.max(outlined.px_bounds().max.x);
+                }
+                caret_x += scaled.h_advance(id);
+                max_x = max_x.max(caret_x);
+                prev = Some(id);
+            }
+            let h = (scaled.ascent() - scaled.descent())
+                .ceil()
+                .clamp(1.0, 256.0) as i32;
+            let w = max_x.ceil().clamp(0.0, 2048.0) as i32;
+            return (w, h);
+        }
+    }
+
+    if mem_dc.is_null() {
+        return (0, 0);
+    }
+    let hfont = create_fallback_gdi_font(style);
+    if hfont.is_null() {
+        return (0, 0);
+    }
+    let old_font = SelectObject(mem_dc, hfont);
+    let utf16 = encode_utf16_capped(text, 256);
+    let len = i32::try_from(utf16.len()).unwrap_or(0);
     let mut sz = SIZE { cx: 0, cy: 0 };
-    GetTextExtentPoint32W(mem_dc, utf16.as_ptr(), utf16.len() as i32, &mut sz);
+    if len > 0 {
+        GetTextExtentPoint32W(mem_dc, utf16.as_ptr(), len, &mut sz);
+    }
     SelectObject(mem_dc, old_font);
-    (sz.cx.clamp(0, 512), sz.cy.clamp(0, 256))
+    DeleteObject(hfont);
+    (sz.cx.clamp(0, 2048), sz.cy.clamp(0, 256))
 }
 
 pub(crate) fn overflow_badge_fg(light_theme: bool) -> [u8; 3] {
@@ -572,36 +685,85 @@ pub(crate) fn overflow_badge_fg(light_theme: bool) -> [u8; 3] {
     }
 }
 
-pub(crate) unsafe fn measure_texts(
+pub(crate) unsafe fn measure_item_texts(
     mem_dc: *mut c_void,
-    font: HFONT,
+    style: TextStyle,
     items: &[WidgetItem],
 ) -> Vec<(String, i32, i32)> {
-    let old_font = SelectObject(mem_dc, font);
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let text = format_item_percent(item.percent);
-        let utf16: Vec<u16> = text.encode_utf16().collect();
-        let mut sz = SIZE { cx: 0, cy: 0 };
-        GetTextExtentPoint32W(mem_dc, utf16.as_ptr(), utf16.len() as i32, &mut sz);
-        out.push((text, sz.cx.clamp(0, 512), sz.cy.clamp(0, 256)));
+        let (w, h) = measure_text(mem_dc, style, &text);
+        out.push((text, w.clamp(0, 512), h.clamp(0, 256)));
     }
-    SelectObject(mem_dc, old_font);
     out
 }
 
-pub(crate) unsafe fn composite_gdi_text(
+pub(crate) unsafe fn draw_text(
     canvas: &mut Canvas<'_>,
     screen_dc: *mut c_void,
-    font: HFONT,
+    style: TextStyle,
     text: &str,
     origin: (i32, i32),
     size: (i32, i32),
     fg: [u8; 3],
 ) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(font) = golos_font(style.weight) {
+        if can_use_ab_glyph(font, text) {
+            let px_scale = ab_px_scale(font, style.px);
+            let scaled = font.as_scaled(px_scale);
+            let cap_h = font
+                .outline_glyph(font.glyph_id('H').with_scale(px_scale))
+                .map(|g| -g.px_bounds().min.y)
+                .unwrap_or(scaled.ascent() * 0.72);
+            let baseline_y = (origin.1 as f32 + (size.1 as f32 + cap_h) * 0.5).round();
+            let luma = 0.299 * fg[0] as f32 + 0.587 * fg[1] as f32 + 0.114 * fg[2] as f32;
+            let t = ((luma - 96.0) / 64.0).clamp(0.0, 1.0);
+            let gamma = 0.95 + t * (0.58 - 0.95);
+
+            let mut caret_x = origin.0 as f32;
+            let mut prev: Option<ab_glyph::GlyphId> = None;
+            for ch in text.chars().take(256) {
+                let id = font.glyph_id(ch);
+                if let Some(p) = prev {
+                    caret_x += scaled.kern(p, id);
+                }
+                let glyph =
+                    id.with_scale_and_position(px_scale, ab_glyph::point(caret_x, baseline_y));
+                if let Some(outlined) = font.outline_glyph(glyph) {
+                    let bb = outlined.px_bounds();
+                    let gx0 = bb.min.x.floor() as i32;
+                    let gy0 = bb.min.y.floor() as i32;
+                    outlined.draw(|dx, dy, v| {
+                        if v > 0.004 {
+                            if let (Ok(ix), Ok(iy)) = (i32::try_from(dx), i32::try_from(dy)) {
+                                let cov = v.clamp(0.0, 1.0).powf(gamma);
+                                canvas.blend(
+                                    gx0.saturating_add(ix),
+                                    gy0.saturating_add(iy),
+                                    fg,
+                                    cov,
+                                );
+                            }
+                        }
+                    });
+                }
+                caret_x += scaled.h_advance(id);
+                prev = Some(id);
+            }
+            return;
+        }
+    }
+
+    if screen_dc.is_null() {
+        return;
+    }
     let tmp_w = size.0.saturating_add(4).max(1);
     let tmp_h = size.1.saturating_add(4).max(1);
-    if tmp_w <= 0 || tmp_h <= 0 || tmp_w > 1024 || tmp_h > 512 {
+    if tmp_w <= 0 || tmp_h <= 0 || tmp_w > 2048 || tmp_h > 512 {
         return;
     }
     let Some(byte_len) = (tmp_w as usize)
@@ -610,8 +772,13 @@ pub(crate) unsafe fn composite_gdi_text(
     else {
         return;
     };
+    let hfont = create_fallback_gdi_font(style);
+    if hfont.is_null() {
+        return;
+    }
     let tmp_dc = CreateCompatibleDC(screen_dc);
     if tmp_dc.is_null() {
+        DeleteObject(hfont);
         return;
     }
 
@@ -627,24 +794,38 @@ pub(crate) unsafe fn composite_gdi_text(
     let hbm = CreateDIBSection(tmp_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
     if hbm.is_null() || bits.is_null() {
         DeleteDC(tmp_dc);
+        DeleteObject(hfont);
         return;
     }
 
     let old_bm = SelectObject(tmp_dc, hbm);
-    let old_font = SelectObject(tmp_dc, font);
-    SetBkMode(tmp_dc, TRANSPARENT as i32);
+    let old_font = SelectObject(tmp_dc, hfont);
+    SetBkMode(tmp_dc, OPAQUE as i32);
+    SetBkColor(tmp_dc, 0x0000_0000);
     SetTextColor(tmp_dc, 0x00FF_FFFF);
 
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    TextOutW(tmp_dc, 0, 0, utf16.as_ptr(), utf16.len() as i32);
+    let utf16 = encode_utf16_capped(text, 256);
+    let len = i32::try_from(utf16.len()).unwrap_or(0);
+    if len > 0 {
+        TextOutW(tmp_dc, 0, 0, utf16.as_ptr(), len);
+    }
+    GdiFlush();
 
     let src = std::slice::from_raw_parts(bits.cast::<u8>(), byte_len);
     for ty in 0..tmp_h {
         for tx in 0..tmp_w {
             let sidx = (ty as usize * tmp_w as usize + tx as usize) * 4;
-            let lum = src[sidx].max(src[sidx + 1]).max(src[sidx + 2]);
-            if lum > 0 {
-                canvas.blend(origin.0 + tx, origin.1 + ty, fg, lum as f32 / 255.0);
+            let b = src[sidx] as f32;
+            let g = src[sidx + 1] as f32;
+            let r = src[sidx + 2] as f32;
+            let cov = (r + g + b) / (3.0 * 255.0);
+            if cov > 0.004 {
+                canvas.blend(
+                    origin.0.saturating_add(tx),
+                    origin.1.saturating_add(ty),
+                    fg,
+                    cov.clamp(0.0, 1.0),
+                );
             }
         }
     }
@@ -652,6 +833,7 @@ pub(crate) unsafe fn composite_gdi_text(
     SelectObject(tmp_dc, old_font);
     SelectObject(tmp_dc, old_bm);
     DeleteObject(hbm);
+    DeleteObject(hfont);
     DeleteDC(tmp_dc);
 }
 
@@ -828,8 +1010,15 @@ unsafe fn render_horizontal(
     let s = params.geom.scale();
     let tray_h = params.geom.tray_height().max(20);
     let spec = horizontal_spec(params.style, mode, params.geom.logical_thickness(), s);
-    let font = create_segoe_font(spec.font_px);
-    let texts = measure_texts(mem_dc, font, params.items);
+    let pct_style = TextStyle {
+        px: spec.font_px as f32,
+        weight: TextWeight::SemiBold,
+    };
+    let badge_style = TextStyle {
+        px: spec.font_px as f32,
+        weight: TextWeight::Regular,
+    };
+    let texts = measure_item_texts(mem_dc, pct_style, params.items);
 
     let min_compact_slot = (28.0 * s).round() as i32;
     let mut slot_widths: Vec<i32> = Vec::with_capacity(params.items.len());
@@ -872,7 +1061,7 @@ unsafe fn render_horizontal(
         "+{}",
         params.overflow_count.saturating_add(params.items.len())
     );
-    let (est_badge_w, _) = measure_single_text(mem_dc, font, &est_badge_text);
+    let (est_badge_w, _) = measure_text(mem_dc, badge_style, &est_badge_text);
     let (shown_count, final_overflow) = fit_visible_count(
         &slot_widths,
         spec.item_gap,
@@ -882,13 +1071,12 @@ unsafe fn render_horizontal(
         est_badge_w,
     );
     if shown_count == 0 {
-        DeleteObject(font);
         return None;
     }
 
     let badge = if final_overflow > 0 {
         let label = format!("+{final_overflow}");
-        let (bw, bh) = measure_single_text(mem_dc, font, &label);
+        let (bw, bh) = measure_text(mem_dc, badge_style, &label);
         max_text_h = max_text_h.max(bh);
         Some((label, bw, bh))
     } else {
@@ -931,13 +1119,9 @@ unsafe fn render_horizontal(
     }
     .clamp(16, 4096);
 
-    let Some(byte_len) = (widget_w as usize)
+    let byte_len = (widget_w as usize)
         .checked_mul(widget_h as usize)
-        .and_then(|n| n.checked_mul(4))
-    else {
-        DeleteObject(font);
-        return None;
-    };
+        .and_then(|n| n.checked_mul(4))?;
     let mut pixels = vec![0u8; byte_len];
     for px in pixels.as_chunks_mut::<4>().0 {
         *px = [0, 0, 0, 1];
@@ -990,10 +1174,10 @@ unsafe fn render_horizontal(
                     let mut x = cur_x + spec.icon_size + spec.gap;
 
                     let text_y = (row_area_h - *th) / 2 + y_nudge;
-                    composite_gdi_text(
+                    draw_text(
                         &mut canvas,
                         screen_dc,
-                        font,
+                        pct_style,
                         text,
                         (x, text_y),
                         (*tw, *th),
@@ -1055,10 +1239,10 @@ unsafe fn render_horizontal(
 
                     let mut x = cur_x + spec.ring_diam + spec.gap;
                     let text_y = (widget_h - *th) / 2;
-                    composite_gdi_text(
+                    draw_text(
                         &mut canvas,
                         screen_dc,
-                        font,
+                        pct_style,
                         text,
                         (x, text_y),
                         (*tw, *th),
@@ -1107,10 +1291,10 @@ unsafe fn render_horizontal(
                     }
                     let text_x = cur_x + (*slot_w - *tw) / 2;
                     let text_y = top_y + spec.icon_size + spec.row_gap;
-                    composite_gdi_text(
+                    draw_text(
                         &mut canvas,
                         screen_dc,
-                        font,
+                        pct_style,
                         text,
                         (text_x, text_y),
                         (*tw, *th),
@@ -1129,10 +1313,10 @@ unsafe fn render_horizontal(
                     );
                     let mut x = cur_x + spec.icon_size + spec.gap;
                     let text_y = (widget_h - *th) / 2;
-                    composite_gdi_text(
+                    draw_text(
                         &mut canvas,
                         screen_dc,
-                        font,
+                        pct_style,
                         text,
                         (x, text_y),
                         (*tw, *th),
@@ -1169,10 +1353,10 @@ unsafe fn render_horizontal(
 
         if let Some((badge_text, badge_tw, badge_th)) = &badge {
             let badge_y = (widget_h - *badge_th) / 2;
-            composite_gdi_text(
+            draw_text(
                 &mut canvas,
                 screen_dc,
-                font,
+                badge_style,
                 badge_text,
                 (cur_x, badge_y),
                 (*badge_tw, *badge_th),
@@ -1181,7 +1365,6 @@ unsafe fn render_horizontal(
         }
     }
 
-    DeleteObject(font);
     Some((widget_w, widget_h, pixels))
 }
 
@@ -1211,8 +1394,15 @@ unsafe fn render_vertical(
     } else {
         (11.5 * s).round() as i32
     };
-    let font = create_segoe_font(font_px);
-    let texts = measure_texts(mem_dc, font, params.items);
+    let pct_style = TextStyle {
+        px: font_px as f32,
+        weight: TextWeight::SemiBold,
+    };
+    let badge_style = TextStyle {
+        px: font_px as f32,
+        weight: TextWeight::Regular,
+    };
+    let texts = measure_item_texts(mem_dc, pct_style, params.items);
     let max_tw = texts.iter().map(|(_, tw, _)| *tw).max().unwrap_or(24);
     let max_th = texts.iter().map(|(_, _, th)| *th).max().unwrap_or(13);
 
@@ -1285,13 +1475,12 @@ unsafe fn render_vertical(
         max_th,
     );
     if shown_count == 0 {
-        DeleteObject(font);
         return None;
     }
 
     let badge = if final_overflow > 0 {
         let label = format!("+{final_overflow}");
-        let (bw, bh) = measure_single_text(mem_dc, font, &label);
+        let (bw, bh) = measure_text(mem_dc, badge_style, &label);
         Some((label, bw, bh))
     } else {
         None
@@ -1308,13 +1497,9 @@ unsafe fn render_vertical(
     let widget_w = widget_w.clamp(24, 4096);
     let widget_h = raw_h.min(tray_h.saturating_sub(8).max(32)).clamp(32, 4096);
 
-    let Some(byte_len) = (widget_w as usize)
+    let byte_len = (widget_w as usize)
         .checked_mul(widget_h as usize)
-        .and_then(|n| n.checked_mul(4))
-    else {
-        DeleteObject(font);
-        return None;
-    };
+        .and_then(|n| n.checked_mul(4))?;
     let mut pixels = vec![0u8; byte_len];
     for px in pixels.as_chunks_mut::<4>().0 {
         *px = [0, 0, 0, 1];
@@ -1379,10 +1564,10 @@ unsafe fn render_vertical(
                         }
                         let text_x = (widget_w - *tw) / 2;
                         let text_y = cur_y + icon_size + row_gap;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            font,
+                            pct_style,
                             text,
                             (text_x, text_y),
                             (*tw, *th),
@@ -1419,10 +1604,10 @@ unsafe fn render_vertical(
                             palette.icon_alpha,
                         );
                         x += icon_size + gap_x;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            font,
+                            pct_style,
                             text,
                             (x, cur_y + (row_h - *th) / 2),
                             (*tw, *th),
@@ -1487,10 +1672,10 @@ unsafe fn render_vertical(
                             palette.icon_alpha,
                         );
                         x += ring_diam + gap_x;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            font,
+                            pct_style,
                             text,
                             (x, cur_y + (row_h - *th) / 2),
                             (*tw, *th),
@@ -1533,10 +1718,10 @@ unsafe fn render_vertical(
                         );
                         let text_x = (widget_w - *tw) / 2;
                         let text_y = cur_y + ring_diam + row_gap;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            font,
+                            pct_style,
                             text,
                             (text_x, text_y),
                             (*tw, *th),
@@ -1578,10 +1763,10 @@ unsafe fn render_vertical(
                     }
                     let text_x = (widget_w - *tw) / 2;
                     let text_y = cur_y + icon_size + row_gap;
-                    composite_gdi_text(
+                    draw_text(
                         &mut canvas,
                         screen_dc,
-                        font,
+                        pct_style,
                         text,
                         (text_x, text_y),
                         (*tw, *th),
@@ -1623,10 +1808,10 @@ unsafe fn render_vertical(
                         }
                         let text_x = (widget_w - *tw) / 2;
                         let text_y = cur_y + icon_size + row_gap;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            font,
+                            pct_style,
                             text,
                             (text_x, text_y),
                             (*tw, *th),
@@ -1654,10 +1839,10 @@ unsafe fn render_vertical(
                             icon_alpha,
                         );
                         x += icon_size + gap_x;
-                        composite_gdi_text(
+                        draw_text(
                             &mut canvas,
                             screen_dc,
-                            font,
+                            pct_style,
                             text,
                             (x, cur_y + (row_h - *th) / 2),
                             (*tw, *th),
@@ -1693,10 +1878,10 @@ unsafe fn render_vertical(
 
         if let Some((badge_text, badge_tw, badge_th)) = &badge {
             let badge_x = (widget_w - *badge_tw) / 2;
-            composite_gdi_text(
+            draw_text(
                 &mut canvas,
                 screen_dc,
-                font,
+                badge_style,
                 badge_text,
                 (badge_x, cur_y),
                 (*badge_tw, *badge_th),
@@ -1705,7 +1890,6 @@ unsafe fn render_vertical(
         }
     }
 
-    DeleteObject(font);
     Some((widget_w, widget_h, pixels))
 }
 
@@ -1720,6 +1904,21 @@ pub(crate) unsafe fn present_layered_bitmap(
     x: i32,
     y: i32,
     src_pixels: &[u8],
+) -> Option<(i32, i32, i32, i32)> {
+    present_layered_bitmap_opts(hwnd, mem_dc, width, height, x, y, src_pixels, false, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn present_layered_bitmap_opts(
+    hwnd: HWND,
+    mem_dc: *mut c_void,
+    width: i32,
+    height: i32,
+    x: i32,
+    y: i32,
+    src_pixels: &[u8],
+    activate: bool,
+    show_topmost: bool,
 ) -> Option<(i32, i32, i32, i32)> {
     let byte_len = if width > 0 && height > 0 && width <= 4096 && height <= 4096 {
         (width as usize)
@@ -1763,7 +1962,7 @@ pub(crate) unsafe fn present_layered_bitmap(
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
 
-    UpdateLayeredWindow(
+    let ok = UpdateLayeredWindow(
         hwnd,
         null_mut(),
         &pt_dst,
@@ -1773,21 +1972,23 @@ pub(crate) unsafe fn present_layered_bitmap(
         0,
         &blend,
         ULW_ALPHA,
-    );
-    SetWindowPos(
-        hwnd,
-        HWND_TOPMOST,
-        x,
-        y,
-        width,
-        height,
-        SWP_NOACTIVATE | SWP_SHOWWINDOW,
-    );
+    ) != 0;
+    if ok && show_topmost {
+        let mut flags = SWP_SHOWWINDOW | SWP_NOSENDCHANGING;
+        if !activate {
+            flags |= SWP_NOACTIVATE;
+        }
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, flags);
+    }
 
     SelectObject(mem_dc, old_bm);
     DeleteObject(hbm);
 
-    Some((x, y, width, height))
+    if ok {
+        Some((x, y, width, height))
+    } else {
+        None
+    }
 }
 
 pub(super) fn render_and_present(
@@ -2031,6 +2232,108 @@ mod tests {
                 left_sum, right_sum,
                 "centered {cat:?} icon should be horizontally symmetric around cx=16.0"
             );
+            let max_alpha = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| px[3])
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_alpha > 220,
+                "expected crisp high-contrast strokes at 11px for {cat:?}, got max_alpha={max_alpha}"
+            );
+        }
+    }
+
+    #[test]
+    fn ab_glyph_renders_cyrillic_and_percentages_cleanly() {
+        for (label, weight) in [
+            ("Выход", TextWeight::Regular),
+            ("Скрыть", TextWeight::Regular),
+            ("50%", TextWeight::SemiBold),
+        ] {
+            let style = TextStyle { px: 13.5, weight };
+            let (w, h) = unsafe { measure_text(null_mut(), style, label) };
+            assert!(
+                w > 12 && h > 10,
+                "expected non-zero size for {label:?}, got {w}x{h}"
+            );
+            let cw = (w + 8) as usize;
+            let ch = (h + 8) as usize;
+            let mut pixels = vec![0u8; cw * ch * 4];
+            let mut canvas = Canvas {
+                pixels: &mut pixels,
+                width: cw,
+                height: ch,
+            };
+            unsafe {
+                draw_text(
+                    &mut canvas,
+                    null_mut(),
+                    style,
+                    label,
+                    (4, 4),
+                    (w, h),
+                    [244, 247, 252],
+                );
+            }
+            let max_alpha = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| px[3])
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_alpha > 220,
+                "expected crisp glyphs for {label:?}, got max_alpha={max_alpha}"
+            );
+        }
+
+        // Empty and very long strings must never panic or overflow.
+        let style = TextStyle {
+            px: 12.0,
+            weight: TextWeight::Regular,
+        };
+        let (ew, eh) = unsafe { measure_text(null_mut(), style, "") };
+        assert_eq!(ew, 0);
+        assert!(eh > 0);
+        let long = "Я".repeat(400);
+        let mut pixels = vec![0u8; 64 * 32 * 4];
+        let mut canvas = Canvas {
+            pixels: &mut pixels,
+            width: 64,
+            height: 32,
+        };
+        unsafe {
+            draw_text(
+                &mut canvas,
+                null_mut(),
+                style,
+                &long,
+                (0, 0),
+                (64, 32),
+                [244, 247, 252],
+            );
+            draw_text(
+                &mut canvas,
+                null_mut(),
+                style,
+                "",
+                (0, 0),
+                (0, 0),
+                [244, 247, 252],
+            );
+        }
+
+        // Guard against NaN px and control whitespace falling into .notdef.
+        assert_eq!(safe_em_px(f32::NAN), 12.0);
+        assert_eq!(safe_em_px(1.0), 6.0);
+        assert_eq!(safe_em_px(999.0), 256.0);
+        if let Some(font) = golos_font(TextWeight::Regular) {
+            assert!(!can_use_ab_glyph(font, "a\tb"));
+            assert!(can_use_ab_glyph(font, "a b\u{00A0}c"));
         }
     }
 }

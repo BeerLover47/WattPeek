@@ -95,6 +95,57 @@ pub(super) fn effective_notify_rect(
     out
 }
 
+pub(super) fn compute_secondary_notify_rect(
+    tray_rect: RECT,
+    clock_rect: Option<RECT>,
+    is_win11_xaml: bool,
+    orientation: TaskbarOrientation,
+    scale: f32,
+) -> RECT {
+    if let Some(cr) = clock_rect {
+        let valid = match orientation {
+            TaskbarOrientation::Horizontal => {
+                cr.right > cr.left
+                    && cr.left > tray_rect.left
+                    && cr.left < tray_rect.right
+                    && cr.bottom > tray_rect.top
+                    && cr.top < tray_rect.bottom
+            }
+            TaskbarOrientation::Vertical => {
+                cr.bottom > cr.top
+                    && cr.top > tray_rect.top
+                    && cr.top < tray_rect.bottom
+                    && cr.right > tray_rect.left
+                    && cr.left < tray_rect.right
+            }
+        };
+        if valid {
+            return cr;
+        }
+    }
+
+    let reserve = match (orientation, is_win11_xaml) {
+        (TaskbarOrientation::Horizontal, true) => (100.0 * scale).round() as i32,
+        (TaskbarOrientation::Vertical, true) => (56.0 * scale).round() as i32,
+        (_, false) => (8.0 * scale).round() as i32,
+    };
+
+    match orientation {
+        TaskbarOrientation::Horizontal => RECT {
+            left: tray_rect.right.saturating_sub(reserve).max(tray_rect.left),
+            top: tray_rect.top,
+            right: tray_rect.right,
+            bottom: tray_rect.bottom,
+        },
+        TaskbarOrientation::Vertical => RECT {
+            left: tray_rect.left,
+            top: tray_rect.bottom.saturating_sub(reserve).max(tray_rect.top),
+            right: tray_rect.right,
+            bottom: tray_rect.bottom,
+        },
+    }
+}
+
 pub(super) fn classify_layout(geom: &TaskbarGeometry) -> LayoutMode {
     let logical = geom.logical_thickness();
     match geom.orientation {
@@ -252,14 +303,21 @@ pub(super) fn compute_widget_pos(
                     .saturating_sub((6.0 * scale) as i32),
                 TaskbarPosition::Custom => {
                     let (min_x, max_x) = custom_axis_bounds(geom, widget_w, widget_h);
-                    let ratio = custom_ratio.unwrap_or(0.5).clamp(0.0, 1.0);
-                    min_x + ((max_x - min_x) as f32 * ratio).round() as i32
+                    let ratio = custom_ratio
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.5)
+                        .clamp(0.0, 1.0);
+                    min_x
+                        .saturating_add((max_x.saturating_sub(min_x) as f32 * ratio).round() as i32)
                 }
             };
             let clamp_min = geom.tray_rect.left;
-            let clamp_max = (geom.tray_rect.right - widget_w).max(clamp_min);
+            let clamp_max = geom.tray_rect.right.saturating_sub(widget_w).max(clamp_min);
             let x = raw_x.clamp(clamp_min, clamp_max);
-            let y = geom.tray_rect.top + (geom.tray_height() - widget_h) / 2;
+            let y = geom
+                .tray_rect
+                .top
+                .saturating_add(geom.tray_height().saturating_sub(widget_h) / 2);
             (x, y)
         }
         TaskbarOrientation::Vertical => {
@@ -271,14 +329,25 @@ pub(super) fn compute_widget_pos(
                     .saturating_sub((6.0 * scale) as i32),
                 TaskbarPosition::Custom => {
                     let (min_y, max_y) = custom_axis_bounds(geom, widget_w, widget_h);
-                    let ratio = custom_ratio.unwrap_or(0.5).clamp(0.0, 1.0);
-                    min_y + ((max_y - min_y) as f32 * ratio).round() as i32
+                    let ratio = custom_ratio
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.5)
+                        .clamp(0.0, 1.0);
+                    min_y
+                        .saturating_add((max_y.saturating_sub(min_y) as f32 * ratio).round() as i32)
                 }
             };
             let clamp_min = geom.tray_rect.top;
-            let clamp_max = (geom.tray_rect.bottom - widget_h).max(clamp_min);
+            let clamp_max = geom
+                .tray_rect
+                .bottom
+                .saturating_sub(widget_h)
+                .max(clamp_min);
             let y = raw_y.clamp(clamp_min, clamp_max);
-            let x = geom.tray_rect.left + (geom.tray_width() - widget_w) / 2;
+            let x = geom
+                .tray_rect
+                .left
+                .saturating_add(geom.tray_width().saturating_sub(widget_w) / 2);
             (x, y)
         }
     }
@@ -629,5 +698,99 @@ mod tests {
         );
         // Shorter vertical budget (250px): 4 slots + 4*10 + 15 + 16 = 223 <= 250; 5 slots = 271 > 250.
         assert_eq!(fit_visible_count(&[38; 8], 10, 16, 250, 0, 15), (4, 4));
+    }
+
+    #[test]
+    fn secondary_notify_rect_handles_clock_win11_and_negative_monitors() {
+        // Negative-coord 1920x1080 monitor left of primary, Win11 XAML at 100% DPI.
+        let left_tray = RECT {
+            left: -1920,
+            top: 1032,
+            right: 0,
+            bottom: 1080,
+        };
+        let win11_no_clock = compute_secondary_notify_rect(
+            left_tray,
+            None,
+            true,
+            TaskbarOrientation::Horizontal,
+            1.0,
+        );
+        assert_eq!(win11_no_clock.left, -100);
+        assert_eq!(win11_no_clock.right, 0);
+
+        // Mixed DPI (125%): 100 * 1.25 = 125px reserved.
+        let scaled_tray = RECT {
+            left: 0,
+            top: 1380,
+            right: 2560,
+            bottom: 1440,
+        };
+        let win11_125 = compute_secondary_notify_rect(
+            scaled_tray,
+            None,
+            true,
+            TaskbarOrientation::Horizontal,
+            1.25,
+        );
+        assert_eq!(win11_125.left, 2435);
+
+        // Win10 secondary without clock reserves only 8px.
+        let win10 = compute_secondary_notify_rect(
+            left_tray,
+            None,
+            false,
+            TaskbarOrientation::Horizontal,
+            1.0,
+        );
+        assert_eq!(win10.left, -8);
+
+        // Valid child clock window wins over fallback estimate.
+        let clock = RECT {
+            left: -74,
+            top: 1032,
+            right: 0,
+            bottom: 1080,
+        };
+        let from_clock = compute_secondary_notify_rect(
+            left_tray,
+            Some(clock),
+            true,
+            TaskbarOrientation::Horizontal,
+            1.0,
+        );
+        assert_eq!(from_clock.left, -74);
+
+        // Disjoint/bogus clock rect falls back cleanly.
+        let bogus = RECT {
+            left: 200,
+            top: 1032,
+            right: 300,
+            bottom: 1080,
+        };
+        let fallback = compute_secondary_notify_rect(
+            left_tray,
+            Some(bogus),
+            true,
+            TaskbarOrientation::Horizontal,
+            1.0,
+        );
+        assert_eq!(fallback.left, -100);
+
+        // Vertical Win11 secondary taskbar reserves 56 * scale on bottom edge.
+        let vert_tray = RECT {
+            left: -62,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
+        let vert = compute_secondary_notify_rect(
+            vert_tray,
+            None,
+            true,
+            TaskbarOrientation::Vertical,
+            1.25,
+        );
+        assert_eq!(vert.top, 1080 - 70);
     }
 }
