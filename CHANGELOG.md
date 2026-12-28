@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.3.0] - 2026-12-29
+
+### Added
+- **Custom Native Win32 Tray Flyout** — replaced the default Windows tray right-click menu with a themed layered flyout (`tray/popup.rs`) featuring the Raiju logo, live device battery bars (with `sub_batteries` support and overflow count), crisp SDF action icons (`Open`/`Hide`, `Show/Hide mini-bar`, `Exit`), and a calm crimson **Exit** row.
+- **Multi-Monitor Taskbar Widget Support (Windows)** — added a **Monitors** selector (`Primary`, `All`, `Extra`) supporting Windows 11 XAML secondary taskbars and negative-coordinate multi-monitor setups via a dedicated `WattPeekTaskbarController`.
+- **Close-Window Behavior & Redesigned Modal** — added a **When closing window** setting (`Ask` / `Tray` / `Exit`, defaulting to `Ask`) alongside a cleaner left-aligned Fluent-style confirmation modal with a custom **Don't ask again** checkbox.
+
+### Changed
+- **Golos Text & Unified `ab_glyph` Text Rasterizer** — switched the entire app (HUD, taskbar widget, mini-bar overlay, and tray flyout) from `Liberation Sans` to embedded `Golos Text` (`Regular` + `SemiBold`, SIL OFL 1.1) and replaced GDI ClearType text rendering in native Win32 windows with pure-Rust `ab_glyph` (with an automatic GDI `Segoe UI` fallback for rare non-Latin/non-Cyrillic glyphs).
+- **Cleaner Tray & Tooltip Copy** — removed the misleading **Refresh now** item from the Windows tray flyout, shortened the HUD toggle label to **Open** / **Hide**, removed redundant explanatory text from the close modal, and simplified the mini-bar header tooltip to **Show/Hide mini-bar**.
+- **Non-Interactive Flyout Device Rows** — device rows in the Windows tray flyout are now static info rows, with the hand cursor restricted strictly to the three action buttons.
+
+### Fixed
+- **Crisp HiDPI Rendering (125%–200%+)** — embedded an explicit `PerMonitorV2` + `asInvoker` application manifest (`build.rs` + `wattpeek.manifest`), added premultiplied-alpha tray icon downscaling sized via `GetSystemMetricsForDpi(SM_CXSMICON, dpi)`, switched `window_dpi` to cached `GetDpiForMonitor`, and sharpened SDF icons and rings.
+- **Taskbar Widget Flicker** — eliminated flicker during window focus changes and taskbar clicks by narrowing WinEvent hooks to `FOREGROUND` and `CAPTURESTART..=CAPTUREEND` and skipping z-order raises over fullscreen apps, menus, and the tray flyout.
+- **Tray Flyout Alignment & Spacing** — aligned the header, device rows, and action labels onto a single vertical column with balanced divider padding, tighter row heights, and accurate `WM_SETCURSOR` hit-testing.
+
+### Security
+- **Win32, Manifest & Rendering Hardening** — pinned `shcore.dll` loads to `LOAD_LIBRARY_SEARCH_SYSTEM32` (CWE-427), added explicit `<trustInfo asInvoker>`, zeroed shared tray HWNDs before teardown, routed filtered `WM_SETTINGCHANGE` (`is_relevant_setting_change`) through `wnd_proc`, and added `NaN`, control-whitespace, UTF-16 surrogate-pair, and `saturating_add`/`checked_mul` bounds checks across text rendering and layout math.
+
 ## [v1.2.1] - 2026-12-23
 
 ### Added
