@@ -233,49 +233,6 @@ impl DeviceBattery {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::DeviceBattery;
-    use super::DeviceCategory;
-
-    #[test]
-    fn distinguishes_earbuds_and_over_ear_headphones() {
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("AirPods Pro (2nd gen)"),
-            DeviceCategory::Earbuds
-        );
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("AirPods Max"),
-            DeviceCategory::Headphones
-        );
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("Sony WF-1000XM5"),
-            DeviceCategory::Earbuds
-        );
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("Sony WH-1000XM5"),
-            DeviceCategory::Headphones
-        );
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("Galaxy Buds2 Pro"),
-            DeviceCategory::Earbuds
-        );
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("SteelSeries Arctis Nova 7"),
-            DeviceCategory::Headphones
-        );
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("Bose QuietComfort Earbuds II"),
-            DeviceCategory::Earbuds
-        );
-        assert_eq!(
-            DeviceBattery::infer_category_from_name("Bose QuietComfort 45"),
-            DeviceCategory::Headphones
-        );
-        assert_eq!(DeviceCategory::Earbuds.label_ru(), "Наушники");
-    }
-}
-
 /// Battery notification event emitted by the aggregator.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -354,4 +311,47 @@ pub struct DiagnosticSnapshot {
     pub providers: Vec<ProviderStatus>,
     pub probes: Vec<ProbeEntry>,
     pub updated_at_epoch: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DeviceBattery;
+    use super::DeviceCategory;
+
+    #[test]
+    fn distinguishes_earbuds_and_over_ear_headphones() {
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("AirPods Pro (2nd gen)"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("AirPods Max"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Sony WF-1000XM5"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Sony WH-1000XM5"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Galaxy Buds2 Pro"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("SteelSeries Arctis Nova 7"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Bose QuietComfort Earbuds II"),
+            DeviceCategory::Earbuds
+        );
+        assert_eq!(
+            DeviceBattery::infer_category_from_name("Bose QuietComfort 45"),
+            DeviceCategory::Headphones
+        );
+        assert_eq!(DeviceCategory::Earbuds.label_ru(), "Наушники");
+    }
 }
