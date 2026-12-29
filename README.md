@@ -44,6 +44,11 @@
 
 <br><br>
 
+<p><strong>System tray menu (Windows)</strong></p>
+<img src="docs/preview-tray-en.png" width="292" alt="WattPeek themed Windows system tray menu">
+
+<br><br>
+
 <p><strong>Resizable HUD (Windows &amp; Linux)</strong></p>
 <img src="docs/preview-hud-en.png" width="340" alt="WattPeek resizable ring-tile HUD">
 
@@ -51,10 +56,10 @@
 
 ## What it does
 
-- **Taskbar widget & gaming overlay (Windows)** — transparent battery strip on the taskbar plus a compact overlay over games with corner presets or drag placement.
+- **Taskbar widget & gaming overlay (Windows)** — transparent battery strip on the taskbar (on primary, secondary, or all monitors) plus a compact overlay over games with corner presets or drag placement.
 - **Resizable HUD & themes** — drag any edge or corner to resize the grid, adjust UI scale, and choose Auto (System) or 10 color themes.
 - **24h / 7d discharge graph & quick controls** — click any device tile to view battery history, hover for exact readings, and see estimated remaining battery life; right-click to rename, change device type, toggle taskbar/mini-bar visibility, or hide.
-- **Smart tray & notifications** — Raiju icon turns green while charging and crimson when an active device runs low, keeps track of sleeping devices, and alerts on low battery or full charge.
+- **Smart tray & notifications** — themed right-click tray menu with live battery bars, Raiju icon turns green while charging and crimson when an active device runs low, keeps track of sleeping devices, and alerts on low battery or full charge.
 - **Global hotkey & 1-click updates** — toggle the HUD with `Ctrl+Shift+B` (customizable on Windows) or hide with `Esc`, and update Windows builds in one click from Settings.
 
 > [!NOTE]
