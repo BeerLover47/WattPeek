@@ -82,6 +82,10 @@
 
 ## Установка
 
+- **Windows (WinGet)**:
+  ```powershell
+  winget install BeerLover47.WattPeek
+  ```
 - **Windows (Установщик)**: скачайте и запустите [`WattPeek-Setup.exe`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe) — ставится для вашего пользователя без прав админа, добавляет ярлык в Пуске и чисто удаляется.
 - **Windows (Портативка)**: скачайте [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), распакуйте и запустите `WattPeek.exe`.
 - **Ubuntu / Debian**: скачайте [`WattPeek.deb`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) и установите (внутри уже есть ярлык, иконки и права для USB-донглов):

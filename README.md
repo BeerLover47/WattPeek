@@ -82,6 +82,10 @@
 
 ## Installation
 
+- **Windows (WinGet)**:
+  ```powershell
+  winget install BeerLover47.WattPeek
+  ```
 - **Windows (Installer)**: download and run [`WattPeek-Setup.exe`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek-Setup.exe) — installs for your user without admin rights, adds a Start Menu shortcut, and uninstalls cleanly.
 - **Windows (Portable)**: download [`WattPeek.zip`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.zip), extract, and run `WattPeek.exe`.
 - **Ubuntu / Debian**: download [`WattPeek.deb`](https://github.com/BeerLover47/WattPeek/releases/latest/download/WattPeek.deb) and install (includes desktop shortcut, icons, and USB permissions):
